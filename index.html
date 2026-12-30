@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <title>Bản Đồ 3D — Dẫn đường xe máy & ô tô</title>
+  <meta
+    name="description"
+    content="Ứng dụng bản đồ 3D dễ nhìn trên iPhone với đường thật cập nhật mới nhất, xe máy & ô tô 3D chuyển động trực tiếp và chỉ đường giọng nói tiếng Việt như Google Maps."
+  />
+
+  <!-- iOS PWA Native App Meta -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Bản Đồ 3D" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0F766E" />
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png" />
+
+  <!-- Local vendored MapLibre GL CSS & JS (instant load, zero CDN risk) -->
+  <link rel="stylesheet" href="./vendor/maplibre-gl.css" />
+  <link rel="stylesheet" href="./css/app.css" />
+</head>
+<body>
+  <div id="map" aria-label="Bản đồ 3D dẫn đường"></div>
+
+  <!-- Top Search & Vehicle Selector (Explore / Preview mode) -->
+  <header id="topExploreUI" class="top-ui">
+    <div class="search-card">
+      <div class="brand-dot" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="3 11 22 2 13 21 11 13 3 11"></polygon>
+        </svg>
+      </div>
+      <div class="search-input-wrap">
+        <input
+          id="searchInput"
+          type="search"
+          autocomplete="off"
+          placeholder="Tìm đường, quán ăn, địa điểm..."
+          aria-label="Tìm địa điểm"
+        />
+      </div>
+      <button id="clearSearchBtn" class="icon-btn hidden" aria-label="Xóa tìm kiếm">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+      <button id="installIosBtn" class="icon-btn primary-tint" title="Cài lên iPhone" aria-label="Hướng dẫn cài lên iPhone">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v12"></path>
+          <path d="m7 8 5-5 5 5"></path>
+          <path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"></path>
+        </svg>
+      </button>
+    </div>
+
+    <div id="searchResults" class="search-results hidden" role="listbox"></div>
+
+    <div class="pill-row">
+      <div class="segmented-vehicle" role="group" aria-label="Chọn phương tiện">
+        <button id="vehMotorbikeBtn" class="seg-btn active" data-vehicle="motorbike">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="5" cy="17" r="3"></circle>
+            <circle cx="19" cy="17" r="3"></circle>
+            <path d="M12 17h4l3-6-4-2-2 4H8l-2-4"></path>
+            <path d="M15 9l1-3h2"></path>
+          </svg>
+          Xe máy
+        </button>
+        <button id="vehCarBtn" class="seg-btn" data-vehicle="car">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 16l2-6h10l2 6"></path>
+            <rect x="3" y="12" width="18" height="6" rx="2"></rect>
+            <circle cx="7" cy="18" r="2"></circle>
+            <circle cx="17" cy="18" r="2"></circle>
+          </svg>
+          Ô tô
+        </button>
+      </div>
+
+      <button class="chip active" data-city="hcm">TP.HCM</button>
+      <button class="chip" data-city="hanoi">Hà Nội</button>
+      <button class="chip" data-city="danang">Đà Nẵng</button>
+    </div>
+  </header>
+
+  <!-- Active Turn-by-Turn Navigation Banner -->
+  <section id="navBanner" class="nav-banner hidden" aria-live="polite">
+    <div id="navMainCard" class="nav-main-card" title="Chạm để xem toàn bộ chỉ dẫn">
+      <div id="maneuverIconBox" class="maneuver-icon-box"></div>
+      <div class="maneuver-text-wrap">
+        <div id="maneuverDist" class="maneuver-distance">0 m</div>
+        <div id="maneuverText" class="maneuver-instruction">Đang chuẩn bị lộ trình...</div>
+      </div>
+      <span id="simBadge" class="sim-badge hidden">Mô phỏng</span>
+    </div>
+    <div id="navThenPill" class="nav-then-pill hidden">
+      <strong>Sau đó:</strong>
+      <span id="navThenText">Rẽ phải</span>
+    </div>
+  </section>
+
+  <!-- Floating Right Controls -->
+  <aside class="map-controls" aria-label="Điều khiển bản đồ">
+    <button id="voiceBtn" class="fab" title="Bật/tắt giọng nói chỉ đường" aria-label="Giọng nói chỉ đường">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+        <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+      </svg>
+    </button>
+    <button id="layerBtn" class="fab" title="Đổi giao diện 3D / Ban đêm / Vệ tinh" aria-label="Đổi lớp bản đồ">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+        <polyline points="2 17 12 22 22 17"></polyline>
+        <polyline points="2 12 12 17 22 12"></polyline>
+      </svg>
+    </button>
+    <button id="tiltBtn" class="fab active" title="Chuyển góc nhìn 3D / 2D" aria-label="Chế độ 3D">3D</button>
+    <button id="gpsBtn" class="fab" title="Về vị trí hiện tại" aria-label="Vị trí của tôi">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3"></circle>
+        <circle cx="12" cy="12" r="8"></circle>
+        <line x1="12" y1="2" x2="12" y2="4"></line>
+        <line x1="12" y1="20" x2="12" y2="22"></line>
+        <line x1="2" y1="12" x2="4" y2="12"></line>
+        <line x1="20" y1="12" x2="22" y2="12"></line>
+      </svg>
+    </button>
+  </aside>
+
+  <!-- Live Speedometer Bubble -->
+  <div id="speedBubble" class="speed-bubble hidden" aria-label="Tốc độ hiện tại">
+    <span id="speedVal" class="spd-val">0</span>
+    <span class="spd-unit">km/h</span>
+  </div>
+
+  <!-- Recenter CTA when user pans during active navigation -->
+  <button id="recenterBtn" class="recenter-pill hidden">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="3 11 22 2 13 21 11 13 3 11"></polygon>
+    </svg>
+    Về vị trí xe
+  </button>
+
+  <!-- Bottom Sheet -->
+  <main class="bottom-sheet-wrap">
+    <!-- Mode 1: Explore / Quick Routes -->
+    <div id="exploreSheet" class="bottom-sheet">
+      <div class="sheet-handle"></div>
+      <div class="section-label">
+        <span>Chạy thử đường thật 3D</span>
+        <span style="font-weight:600; text-transform:none; letter-spacing:0;">Chạm bản đồ để chọn đích</span>
+      </div>
+      <div id="quickRoutesList" class="quick-routes"></div>
+    </div>
+
+    <!-- Mode 2: Route Preview -->
+    <div id="previewSheet" class="bottom-sheet hidden">
+      <div class="sheet-handle"></div>
+      <div class="route-header">
+        <div style="min-width:0; flex:1;">
+          <div id="previewDestName" class="route-dest-title">Đang tính đường...</div>
+          <div id="previewOriginLine" class="route-origin-line">Từ vị trí hiện tại</div>
+        </div>
+        <button id="closePreviewBtn" class="icon-btn" aria-label="Đóng xem trước">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div id="routeAltsRow" class="route-alts-row"></div>
+
+      <div class="action-row">
+        <button id="startGpsBtn" class="btn btn-green">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+            <polygon points="3 11 22 2 13 21 11 13 3 11"></polygon>
+          </svg>
+          Bắt đầu GPS
+        </button>
+        <button id="startSimBtn" class="btn btn-primary">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+          </svg>
+          Chạy thử 3D
+        </button>
+      </div>
+    </div>
+
+    <!-- Mode 3: Active Navigation Bar -->
+    <div id="navSheet" class="bottom-sheet hidden">
+      <div class="nav-bottom-bar">
+        <div class="eta-block">
+          <div id="navEta" class="eta-main">12 phút</div>
+          <div id="navMeta" class="eta-sub">4,2 km · Đến 14:25</div>
+        </div>
+        <button id="stepsToggleBtn" class="icon-btn" title="Xem tất cả các bước" aria-label="Danh sách chỉ dẫn">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+            <line x1="8" y1="6" x2="21" y2="6"></line>
+            <line x1="8" y1="12" x2="21" y2="12"></line>
+            <line x1="8" y1="18" x2="21" y2="18"></line>
+            <circle cx="4" cy="6" r="1"></circle>
+            <circle cx="4" cy="12" r="1"></circle>
+            <circle cx="4" cy="18" r="1"></circle>
+          </svg>
+        </button>
+        <button id="exitNavBtn" class="btn btn-secondary" style="padding:10px 14px; color:#dc2626;">
+          Thoát
+        </button>
+      </div>
+
+      <div id="simControlsStrip" class="sim-controls-strip hidden">
+        <button id="simPauseBtn" class="speed-pill active">Tạm dừng</button>
+        <button class="speed-pill active" data-sim-speed="1">1x</button>
+        <button class="speed-pill" data-sim-speed="2">2x</button>
+        <button class="speed-pill" data-sim-speed="4">4x</button>
+        <button id="navSwapVehicleBtn" class="speed-pill" style="margin-left:auto;">Đổi xe</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- Full Turn-by-Turn Steps Modal -->
+  <div id="stepsModal" class="overlay-modal hidden" role="dialog" aria-modal="true" aria-label="Danh sách chỉ dẫn chi tiết">
+    <div class="modal-card">
+      <div class="modal-header">
+        <span class="modal-title">Chi tiết từng bước chỉ đường</span>
+        <button id="closeStepsBtn" class="icon-btn" aria-label="Đóng">✕</button>
+      </div>
+      <div id="stepsListBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- iPhone Install Guide Modal -->
+  <div id="iosModal" class="overlay-modal hidden" role="dialog" aria-modal="true" aria-label="Hướng dẫn cài lên iPhone">
+    <div class="modal-card">
+      <div class="modal-header">
+        <span class="modal-title">Cài ứng dụng lên iPhone</span>
+        <button id="closeIosBtn" class="icon-btn" aria-label="Đóng">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin-top:0; font-size:13.5px; color:var(--text-subtle); line-height:1.45;">
+          Đây là ứng dụng Web App (PWA) tối ưu cho iOS — mở toàn màn hình, có biểu tượng riêng, GPS thật và giọng nói tiếng Việt như app gốc mà không cần cài qua App Store.
+        </p>
+        <div class="ios-step-card">
+          <div class="ios-step-num">1</div>
+          <div>Mở đường dẫn <strong>HTTPS</strong> của ứng dụng bằng trình duyệt <strong>Safari</strong> trên iPhone.</div>
+        </div>
+        <div class="ios-step-card">
+          <div class="ios-step-num">2</div>
+          <div>Chạm vào nút <strong>Chia sẻ</strong> (hình vuông có mũi tên hướng lên) ở thanh dưới cùng Safari.</div>
+        </div>
+        <div class="ios-step-card" style="border-bottom:none;">
+          <div class="ios-step-num">3</div>
+          <div>Chọn <strong>Thêm vào Màn hình chính</strong> → bấm <strong>Thêm</strong> để sử dụng ngay.</div>
+        </div>
+        <button id="testVoiceBtn" class="btn btn-primary" style="width:100%; margin-top:10px;">
+          Nghe thử giọng nói chỉ đường
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script src="./vendor/maplibre-gl.js"></script>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
