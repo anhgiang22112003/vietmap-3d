@@ -339,8 +339,11 @@ export function addRouteLayers(map) {
 
   const emptyFC = { type: 'FeatureCollection', features: [] };
 
-  if (!map.getSource('gps-accuracy')) {
-    map.addSource('gps-accuracy', { type: 'geojson', data: emptyFC });
+  const plainSources = ['gps-accuracy', 'nearby-radius', 'nearby-pois', 'saved-places'];
+  for (const s of plainSources) {
+    if (!map.getSource(s)) {
+      map.addSource(s, { type: 'geojson', data: emptyFC });
+    }
   }
 
   const sources = ['route-alts', 'route-active', 'route-completed', 'route-turn-focus'];
@@ -353,11 +356,46 @@ export function addRouteLayers(map) {
   // Insert route ribbons BELOW 3D buildings? No! Insert slightly above roads & BELOW labels so street names stay readable!
   const layers = map.getStyle().layers || [];
   let beforeId = undefined;
+  let defaultFont = null;
   for (const l of layers) {
-    if (l.id.startsWith('highway-name') || l.id.startsWith('label_')) {
-      beforeId = l.id;
-      break;
+    if (!defaultFont && l.type === 'symbol' && l.layout && Array.isArray(l.layout['text-font'])) {
+      defaultFont = l.layout['text-font'];
     }
+    if (!beforeId && (l.id.startsWith('highway-name') || l.id.startsWith('label_'))) {
+      beforeId = l.id;
+    }
+  }
+
+  // 5km nearby POI search radius ring
+  if (!map.getLayer('nearby-radius-fill')) {
+    map.addLayer(
+      {
+        id: 'nearby-radius-fill',
+        type: 'fill',
+        source: 'nearby-radius',
+        paint: {
+          'fill-color': '#EA580C',
+          'fill-opacity': 0.05
+        }
+      },
+      beforeId
+    );
+  }
+  if (!map.getLayer('nearby-radius-line')) {
+    map.addLayer(
+      {
+        id: 'nearby-radius-line',
+        type: 'line',
+        source: 'nearby-radius',
+        paint: {
+          'line-color': '#EA580C',
+          'line-width': 1.5,
+          'line-dasharray': [3, 3],
+          'line-opacity': 0.45
+        }
+      },
+      beforeId
+    );
   }
 
   // Real GPS accuracy circle (±m) on the ground
@@ -538,5 +576,75 @@ export function addRouteLayers(map) {
       },
       beforeId
     );
+  }
+
+  // Nearby POIs within 5km (clickable dots + labels)
+  if (!map.getLayer('nearby-pois-circle')) {
+    map.addLayer({
+      id: 'nearby-pois-circle',
+      type: 'circle',
+      source: 'nearby-pois',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 5.5, 15, 8.5, 18, 10.5],
+        'circle-color': '#EA580C',
+        'circle-stroke-width': 2.5,
+        'circle-stroke-color': '#FFFFFF'
+      }
+    });
+  }
+  if (defaultFont && !map.getLayer('nearby-pois-label')) {
+    map.addLayer({
+      id: 'nearby-pois-label',
+      type: 'symbol',
+      source: 'nearby-pois',
+      layout: {
+        'text-field': ['get', 'label'],
+        'text-font': defaultFont,
+        'text-size': ['interpolate', ['linear'], ['zoom'], 12, 10.5, 15, 12],
+        'text-offset': [0, 1.15],
+        'text-anchor': 'top',
+        'text-max-width': 12
+      },
+      paint: {
+        'text-color': '#9A3412',
+        'text-halo-color': 'rgba(255, 255, 255, 0.96)',
+        'text-halo-width': 2
+      }
+    });
+  }
+
+  // Saved addresses on the map (amber-gold star dots + labels)
+  if (!map.getLayer('saved-places-circle')) {
+    map.addLayer({
+      id: 'saved-places-circle',
+      type: 'circle',
+      source: 'saved-places',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 6, 15, 8.5, 18, 10.5],
+        'circle-color': '#D97706',
+        'circle-stroke-width': 2.5,
+        'circle-stroke-color': '#FFFFFF'
+      }
+    });
+  }
+  if (defaultFont && !map.getLayer('saved-places-label')) {
+    map.addLayer({
+      id: 'saved-places-label',
+      type: 'symbol',
+      source: 'saved-places',
+      layout: {
+        'text-field': ['get', 'label'],
+        'text-font': defaultFont,
+        'text-size': ['interpolate', ['linear'], ['zoom'], 11, 11, 15, 12.5],
+        'text-offset': [0, 1.15],
+        'text-anchor': 'top',
+        'text-max-width': 14
+      },
+      paint: {
+        'text-color': '#92400E',
+        'text-halo-color': 'rgba(255, 255, 255, 0.96)',
+        'text-halo-width': 2
+      }
+    });
   }
 }

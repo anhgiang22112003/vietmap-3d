@@ -246,7 +246,7 @@ export async function fetchRoutes(origin, destination, vehicleId = 'motorbike') 
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 9000);
+    const timeout = setTimeout(() => controller.abort(), 15000);
     const res = await fetch(VALHALLA_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

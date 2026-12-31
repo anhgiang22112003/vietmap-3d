@@ -13,13 +13,13 @@ export const POI_CATEGORIES = {
 
 const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
 
-export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.7769 }) {
+export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.7769 }, limit = 7) {
   const q = query.trim();
   if (!q) return [];
 
   // Primary: Photon (fast, typo-tolerant OSM autocomplete)
   try {
-    const url = `${PHOTON_URL}/api/?q=${encodeURIComponent(q)}&limit=7&lat=${biasCenter.lat}&lon=${biasCenter.lng}&lang=default`;
+    const url = `${PHOTON_URL}/api/?q=${encodeURIComponent(q)}&limit=${limit}&lat=${biasCenter.lat}&lon=${biasCenter.lng}&lang=default`;
     const res = await fetch(url);
     if (res.ok) {
       const data = await res.json();
@@ -97,7 +97,7 @@ export async function reverseGeocode(lng, lat) {
  * Search nearby POIs around a center point via Overpass (OSM) with Photon fallback,
  * sorted strictly from nearest to farthest by Haversine distance.
  */
-export async function searchNearbyPois(categoryKey, center, radiusMeters = 3500) {
+export async function searchNearbyPois(categoryKey, center, radiusMeters = 5000) {
   const cat = POI_CATEGORIES[categoryKey];
   if (!cat || !center) return [];
 
@@ -106,9 +106,9 @@ export async function searchNearbyPois(categoryKey, center, radiusMeters = 3500)
 
   // Primary: Overpass API for accurate OSM amenity nodes/ways around GPS point
   try {
-    const query = `[out:json][timeout:8];(node${cat.overpass}(around:${radiusMeters},${center.lat},${center.lng});way${cat.overpass}(around:${radiusMeters},${center.lat},${center.lng}););out center 30;`;
+    const query = `[out:json][timeout:12];(node${cat.overpass}(around:${radiusMeters},${center.lat},${center.lng});way${cat.overpass}(around:${radiusMeters},${center.lat},${center.lng}););out center 80;`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8500);
+    const timer = setTimeout(() => controller.abort(), 12500);
     const res = await fetch(OVERPASS_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
@@ -151,24 +151,25 @@ export async function searchNearbyPois(categoryKey, center, radiusMeters = 3500)
 
   // Fallback: Photon biased to center
   if (items.length === 0) {
-    const fallbackList = await searchPlaces(cat.query, center);
+    const fallbackList = await searchPlaces(cat.query, center, 30);
     items = fallbackList.map((p) => ({
       ...p,
       distanceMeters: distanceMeters(originCoord, [p.lng, p.lat])
     }));
   }
 
-  // Deduplicate entries with same name within ~40m and sort nearest -> farthest
+  // Deduplicate entries with same name within ~40m and sort nearest -> farthest within radius
   items.sort((a, b) => a.distanceMeters - b.distanceMeters);
   const deduped = [];
   for (const item of items) {
+    if (item.distanceMeters > radiusMeters) continue;
     const duplicate = deduped.some(
       (kept) =>
         kept.name.toLowerCase() === item.name.toLowerCase() &&
         distanceMeters([kept.lng, kept.lat], [item.lng, item.lat]) < 40
     );
     if (!duplicate) deduped.push(item);
-    if (deduped.length >= 15) break;
+    if (deduped.length >= 45) break;
   }
   return deduped;
 }

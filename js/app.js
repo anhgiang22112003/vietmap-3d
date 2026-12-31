@@ -41,6 +41,19 @@ function maneuverSvg(icon, size = 30) {
   }
 }
 
+const SAVED_PLACES_KEY = 'vietmap_saved_places_v1';
+const POI_RADIUS_KEY = 'vietmap_poi_radius_v1';
+
+function loadSavedPlaces() {
+  try {
+    const raw = localStorage.getItem(SAVED_PLACES_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
 // ---------- App State ----------
 const state = {
   cityId: 'hcm',
@@ -48,28 +61,25 @@ const state = {
   mapModeIdx: 0,
   is3D: true,
   mode: 'explore', // 'explore' | 'preview' | 'nav'
-  navSource: 'sim', // 'sim' | 'gps'
   origin: null,
   destination: null,
   routes: [],
   selectedRouteIdx: 0,
-  // Simulation & GPS state
-  simRunning: false,
-  simPaused: false,
-  simSpeedMult: 1,
-  simDistance: 0,
-  simRafId: null,
-  lastFrameTime: 0,
+  // Live GPS navigation state
   lastBearing: 0,
   smoothBearing: 0,
   currentSpeedKmh: 0,
-  lastRouteSplitAt: -999,
   followCamera: true,
   activeStepIdx: 0,
   spokenStages: new Set(),
   gpsWatchId: null,
   gpsCoords: null,
   activePoiKey: null,
+  poiRadiusMeters: Number(localStorage.getItem(POI_RADIUS_KEY)) || 5000,
+  nearbyPois: [],
+  nearbyCenter: null,
+  savedPlaces: loadSavedPlaces(),
+  pendingSaveTarget: null,
   lastRerouteAt: 0,
   wakeLock: null
 };
@@ -79,6 +89,7 @@ const el = {
   topExploreUI: document.getElementById('topExploreUI'),
   searchInput: document.getElementById('searchInput'),
   clearSearchBtn: document.getElementById('clearSearchBtn'),
+  settingsBtn: document.getElementById('settingsBtn'),
   poiChipRow: document.getElementById('poiChipRow'),
   searchResults: document.getElementById('searchResults'),
   installIosBtn: document.getElementById('installIosBtn'),
@@ -89,7 +100,6 @@ const el = {
   maneuverIconBox: document.getElementById('maneuverIconBox'),
   maneuverDist: document.getElementById('maneuverDist'),
   maneuverText: document.getElementById('maneuverText'),
-  simBadge: document.getElementById('simBadge'),
   navThenPill: document.getElementById('navThenPill'),
   navThenText: document.getElementById('navThenText'),
   voiceBtn: document.getElementById('voiceBtn'),
@@ -102,21 +112,21 @@ const el = {
   gpsAccuracyText: document.getElementById('gpsAccuracyText'),
   recenterBtn: document.getElementById('recenterBtn'),
   exploreSheet: document.getElementById('exploreSheet'),
-  quickRoutesList: document.getElementById('quickRoutesList'),
+  savedPlacesList: document.getElementById('savedPlacesList'),
+  clearPoiPinsBtn: document.getElementById('clearPoiPinsBtn'),
+  saveCurrentCenterBtn: document.getElementById('saveCurrentCenterBtn'),
   previewSheet: document.getElementById('previewSheet'),
   previewDestName: document.getElementById('previewDestName'),
   previewOriginLine: document.getElementById('previewOriginLine'),
   routeAltsRow: document.getElementById('routeAltsRow'),
   closePreviewBtn: document.getElementById('closePreviewBtn'),
   startGpsBtn: document.getElementById('startGpsBtn'),
-  startSimBtn: document.getElementById('startSimBtn'),
+  saveDestBtn: document.getElementById('saveDestBtn'),
   navSheet: document.getElementById('navSheet'),
   navEta: document.getElementById('navEta'),
   navMeta: document.getElementById('navMeta'),
   stepsToggleBtn: document.getElementById('stepsToggleBtn'),
   exitNavBtn: document.getElementById('exitNavBtn'),
-  simControlsStrip: document.getElementById('simControlsStrip'),
-  simPauseBtn: document.getElementById('simPauseBtn'),
   navSwapVehicleBtn: document.getElementById('navSwapVehicleBtn'),
   stepsModal: document.getElementById('stepsModal'),
   stepsListBody: document.getElementById('stepsListBody'),
@@ -124,6 +134,18 @@ const el = {
   iosModal: document.getElementById('iosModal'),
   closeIosBtn: document.getElementById('closeIosBtn'),
   testVoiceBtn: document.getElementById('testVoiceBtn'),
+  settingsModal: document.getElementById('settingsModal'),
+  closeSettingsBtn: document.getElementById('closeSettingsBtn'),
+  settingVoiceToggleBtn: document.getElementById('settingVoiceToggleBtn'),
+  settingTestVoiceBtn: document.getElementById('settingTestVoiceBtn'),
+  setting3DToggleBtn: document.getElementById('setting3DToggleBtn'),
+  settingSavedCount: document.getElementById('settingSavedCount'),
+  clearSavedPlacesBtn: document.getElementById('clearSavedPlacesBtn'),
+  savePlaceModal: document.getElementById('savePlaceModal'),
+  closeSavePlaceBtn: document.getElementById('closeSavePlaceBtn'),
+  savePlaceNameInput: document.getElementById('savePlaceNameInput'),
+  savePlaceAddrPreview: document.getElementById('savePlaceAddrPreview'),
+  confirmSavePlaceBtn: document.getElementById('confirmSavePlaceBtn'),
   toast: document.getElementById('toast')
 };
 
@@ -148,8 +170,6 @@ function setUIMode(mode) {
   el.previewSheet.classList.toggle('hidden', mode !== 'preview');
   el.navSheet.classList.toggle('hidden', mode !== 'nav');
   el.speedBubble.classList.toggle('hidden', mode !== 'nav');
-  el.simControlsStrip.classList.toggle('hidden', !(mode === 'nav' && state.navSource === 'sim'));
-  el.simBadge.classList.toggle('hidden', !(mode === 'nav' && state.navSource === 'sim'));
   if (mode !== 'nav') el.recenterBtn.classList.add('hidden');
 }
 
@@ -216,7 +236,40 @@ async function initMap() {
   // Tap map anywhere to pick a destination and calculate real roads
   map.on('click', async (e) => {
     if (state.mode === 'nav') return;
-    // Allow clicking an alternate route line to switch quickly
+
+    // 1. Click a nearby 5km POI dot on the map -> popup + 1-tap route
+    const poiHits = map.getLayer('nearby-pois-circle')
+      ? map.queryRenderedFeatures(e.point, { layers: ['nearby-pois-circle'] })
+      : [];
+    if (poiHits && poiHits.length) {
+      const props = poiHits[0].properties || {};
+      const coords = poiHits[0].geometry?.coordinates;
+      if (coords) {
+        const item = state.nearbyPois[props.idx] || {
+          name: props.label || 'Địa điểm',
+          subtitle: props.subtitle || '',
+          lng: coords[0],
+          lat: coords[1]
+        };
+        openPoiPopup(item, props.dist || '');
+        return;
+      }
+    }
+
+    // 2. Click a saved place star dot on the map -> popup + 1-tap route
+    const savedHits = map.getLayer('saved-places-circle')
+      ? map.queryRenderedFeatures(e.point, { layers: ['saved-places-circle'] })
+      : [];
+    if (savedHits && savedHits.length) {
+      const props = savedHits[0].properties || {};
+      const found = state.savedPlaces.find((p) => p.id === props.id);
+      if (found) {
+        openPoiPopup(found, 'Địa điểm đã lưu');
+        return;
+      }
+    }
+
+    // 3. Allow clicking an alternate route line to switch quickly
     const altHits = map.queryRenderedFeatures(e.point, { layers: ['route-alts-line', 'route-alts-casing'] });
     if (altHits && altHits.length && state.mode === 'preview') {
       const idx = altHits[0].properties?.routeIdx;
@@ -239,19 +292,33 @@ async function initMap() {
     await planRoute(origin, place);
   });
 
-  // Ensure route ribbons, chevrons, markers, and 3D vehicle survive style switches cleanly
+  for (const lyr of ['nearby-pois-circle', 'saved-places-circle']) {
+    map.on('mouseenter', lyr, () => {
+      map.getCanvas().style.cursor = 'pointer';
+    });
+    map.on('mouseleave', lyr, () => {
+      map.getCanvas().style.cursor = '';
+    });
+  }
+
+  // Ensure route ribbons, chevrons, markers, POIs, saved places, and 3D vehicle survive style switches cleanly
   map.on('style.load', () => {
     addRouteLayers(map);
     if (!map.getLayer(vehicleLayer.id)) {
       map.addLayer(vehicleLayer);
     }
-    refreshRouteLayers(state.mode === 'nav' ? state.simDistance : null);
+    refreshRouteLayers(null);
     if (state.gpsCoords) {
       updateGpsAccuracy(state.gpsCoords.lng, state.gpsCoords.lat, state.gpsCoords.accuracy);
     }
+    refreshSavedPlacesLayer();
+    if (state.nearbyPois.length && state.nearbyCenter) {
+      showNearbyPoisOnMap(state.nearbyPois, state.nearbyCenter, state.poiRadiusMeters, false);
+    }
   });
 
-  renderQuickRoutes();
+  renderSavedPlaces();
+  refreshSavedPlacesLayer();
 }
 
 // ---------- GPS Accuracy Circle (±m) ----------
@@ -387,29 +454,199 @@ function fitRouteBounds(route) {
   });
 }
 
-// ---------- Quick Routes & City Switching ----------
-function renderQuickRoutes() {
-  const city = CITIES[state.cityId];
-  el.quickRoutesList.innerHTML = '';
-  for (const qr of city.quickRoutes) {
+// ---------- Nearby 5km POIs & Saved Places on Map ----------
+let activePoiPopup = null;
+
+function openPoiPopup(place, metaText = '') {
+  if (!map || !place) return;
+  if (activePoiPopup) activePoiPopup.remove();
+
+  const wrap = document.createElement('div');
+  wrap.className = 'poi-popup-card';
+  const titleEl = document.createElement('div');
+  titleEl.className = 'poi-popup-title';
+  titleEl.textContent = place.name || 'Địa điểm';
+
+  const subEl = document.createElement('div');
+  subEl.className = 'poi-popup-sub';
+  subEl.textContent = [metaText, place.subtitle].filter(Boolean).join(' · ') || `${place.lat.toFixed(4)}, ${place.lng.toFixed(4)}`;
+
+  const btn = document.createElement('button');
+  btn.className = 'poi-popup-btn';
+  btn.type = 'button';
+  btn.textContent = 'Chỉ đường tới đây';
+  btn.addEventListener('click', async () => {
+    voiceGuide.unlockAudio();
+    if (activePoiPopup) {
+      activePoiPopup.remove();
+      activePoiPopup = null;
+    }
+    const origin = state.gpsCoords
+      ? { name: 'Vị trí của tôi', lng: state.gpsCoords.lng, lat: state.gpsCoords.lat }
+      : state.origin || {
+          name: `Vị trí hiện tại (${CITIES[state.cityId].name})`,
+          lng: vehicleLayer.lng,
+          lat: vehicleLayer.lat
+        };
+    await planRoute(origin, place);
+  });
+
+  wrap.append(titleEl, subEl, btn);
+  activePoiPopup = new window.maplibregl.Popup({ offset: 14, closeButton: true })
+    .setLngLat([place.lng, place.lat])
+    .setDOMContent(wrap)
+    .addTo(map);
+}
+
+function showNearbyPoisOnMap(list, center, radiusMeters, fitView = true) {
+  state.nearbyPois = list || [];
+  state.nearbyCenter = center || null;
+  if (!map) return;
+
+  if (map.getSource('nearby-radius')) {
+    if (center) {
+      map.getSource('nearby-radius').setData(buildAccuracyCircleGeoJSON(center.lng, center.lat, radiusMeters, 64));
+    } else {
+      map.getSource('nearby-radius').setData({ type: 'FeatureCollection', features: [] });
+    }
+  }
+
+  if (map.getSource('nearby-pois')) {
+    const features = state.nearbyPois.map((item, idx) => ({
+      type: 'Feature',
+      properties: {
+        idx,
+        label: item.name,
+        subtitle: item.subtitle || '',
+        dist: formatDistance(item.distanceMeters)
+      },
+      geometry: { type: 'Point', coordinates: [item.lng, item.lat] }
+    }));
+    map.getSource('nearby-pois').setData({ type: 'FeatureCollection', features });
+  }
+
+  if (el.clearPoiPinsBtn) {
+    el.clearPoiPinsBtn.classList.toggle('hidden', state.nearbyPois.length === 0 && !center);
+  }
+
+  if (fitView && state.nearbyPois.length > 0) {
+    const bounds = new window.maplibregl.LngLatBounds();
+    if (center) bounds.extend([center.lng, center.lat]);
+    for (const item of state.nearbyPois) bounds.extend([item.lng, item.lat]);
+    map.fitBounds(bounds, {
+      padding: { top: 210, bottom: 185, left: 42, right: 56 },
+      pitch: state.is3D ? 40 : 0,
+      maxZoom: 15.6,
+      duration: 850
+    });
+  }
+}
+
+function clearNearbyPoisOnMap() {
+  state.nearbyPois = [];
+  state.nearbyCenter = null;
+  if (activePoiPopup) {
+    activePoiPopup.remove();
+    activePoiPopup = null;
+  }
+  if (map && map.getSource('nearby-pois')) {
+    map.getSource('nearby-pois').setData({ type: 'FeatureCollection', features: [] });
+  }
+  if (map && map.getSource('nearby-radius')) {
+    map.getSource('nearby-radius').setData({ type: 'FeatureCollection', features: [] });
+  }
+  if (el.clearPoiPinsBtn) el.clearPoiPinsBtn.classList.add('hidden');
+}
+
+function persistSavedPlaces() {
+  try {
+    localStorage.setItem(SAVED_PLACES_KEY, JSON.stringify(state.savedPlaces));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function refreshSavedPlacesLayer() {
+  if (el.settingSavedCount) {
+    el.settingSavedCount.textContent = String(state.savedPlaces.length);
+  }
+  if (!map || !map.getSource('saved-places')) return;
+  const features = state.savedPlaces.map((p) => ({
+    type: 'Feature',
+    properties: { id: p.id, label: p.name },
+    geometry: { type: 'Point', coordinates: [p.lng, p.lat] }
+  }));
+  map.getSource('saved-places').setData({ type: 'FeatureCollection', features });
+}
+
+function renderSavedPlaces() {
+  if (!el.savedPlacesList) return;
+  el.savedPlacesList.innerHTML = '';
+
+  if (!state.savedPlaces.length) {
+    el.savedPlacesList.innerHTML = `
+      <div class="saved-empty">
+        Chưa có địa chỉ đã lưu. Chạm bản đồ hoặc tìm đường bất kỳ rồi bấm <strong>Lưu địa chỉ</strong> — sau đó gõ tên vào ô tìm kiếm để đi nhanh.
+      </div>
+    `;
+    return;
+  }
+
+  for (const place of state.savedPlaces) {
+    const wrap = document.createElement('div');
+    wrap.className = 'saved-item-wrap';
+
     const btn = document.createElement('button');
     btn.className = 'quick-route-btn';
     btn.innerHTML = `
       <div class="qr-left">
-        <div class="qr-icon">${maneuverSvg('right', 18)}</div>
+        <div class="qr-icon saved-star">★</div>
         <div style="min-width:0;">
-          <div class="qr-title">${qr.label}</div>
-          <div class="qr-sub">Từ ${qr.from.name}</div>
+          <div class="qr-title">${place.name}</div>
+          <div class="qr-sub">${place.subtitle || `${place.lat.toFixed(4)}, ${place.lng.toFixed(4)}`}</div>
         </div>
       </div>
-      <span class="qr-tag">${qr.tag}</span>
+      <span class="qr-tag">Đi ngay</span>
     `;
     btn.addEventListener('click', () => {
       voiceGuide.unlockAudio();
-      planRoute(qr.from, qr.to);
+      const origin = state.gpsCoords
+        ? { name: 'Vị trí của tôi', lng: state.gpsCoords.lng, lat: state.gpsCoords.lat }
+        : state.origin || {
+            name: `Vị trí hiện tại (${CITIES[state.cityId].name})`,
+            lng: vehicleLayer.lng,
+            lat: vehicleLayer.lat
+          };
+      planRoute(origin, place);
     });
-    el.quickRoutesList.appendChild(btn);
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'saved-del-btn';
+    delBtn.type = 'button';
+    delBtn.title = 'Xóa địa chỉ đã lưu';
+    delBtn.setAttribute('aria-label', 'Xóa địa chỉ');
+    delBtn.textContent = '✕';
+    delBtn.addEventListener('click', () => {
+      state.savedPlaces = state.savedPlaces.filter((p) => p.id !== place.id);
+      persistSavedPlaces();
+      renderSavedPlaces();
+      refreshSavedPlacesLayer();
+      showToast('Đã xóa địa chỉ đã lưu.');
+    });
+
+    wrap.append(btn, delBtn);
+    el.savedPlacesList.appendChild(wrap);
   }
+}
+
+function openSavePlaceModal(targetPlace) {
+  if (!targetPlace) return;
+  state.pendingSaveTarget = targetPlace;
+  el.savePlaceNameInput.value = targetPlace.name || '';
+  el.savePlaceAddrPreview.textContent =
+    targetPlace.subtitle || `${targetPlace.lat.toFixed(5)}, ${targetPlace.lng.toFixed(5)}`;
+  el.savePlaceModal.classList.remove('hidden');
+  setTimeout(() => el.savePlaceNameInput.focus(), 60);
 }
 
 function switchCity(cityId) {
@@ -425,7 +662,7 @@ function switchCity(cityId) {
   updateMarkers();
   refreshRouteLayers();
   setUIMode('explore');
-  renderQuickRoutes();
+  renderSavedPlaces();
 
   vehicleLayer.updatePose({
     lng: city.center[0],
@@ -603,155 +840,6 @@ function updateGuidanceUI(route, alongDist, speedKmh) {
   }
 }
 
-// ---------- Simulation Engine ("Chạy thử 3D") ----------
-function startSimulation() {
-  const route = activeRoute();
-  if (!route) return;
-  voiceGuide.unlockAudio();
-  stopNavigation(false);
-  clearGpsAccuracy();
-
-  state.navSource = 'sim';
-  state.simRunning = true;
-  state.simPaused = false;
-  state.simDistance = 0;
-  state.activeStepIdx = Math.min(1, route.steps.length - 1);
-  state.spokenStages.clear();
-  state.followCamera = true;
-  state.lastRouteSplitAt = -999;
-  el.simPauseBtn.textContent = 'Tạm dừng';
-  el.simPauseBtn.classList.add('active');
-
-  setUIMode('nav');
-  applyNavBuildingClarity(true);
-  refreshRouteLayers(0);
-
-  const veh = VEHICLES[state.vehicleId];
-  const s0 = sampleRouteAtDistance(route, 0);
-  state.smoothBearing = s0.bearing;
-  state.lastBearing = s0.bearing;
-  vehicleLayer.updatePose({
-    lng: s0.lng,
-    lat: s0.lat,
-    bearing: s0.bearing,
-    speedKmh: 0,
-    leanAngle: 0,
-    braking: false
-  });
-
-  // Immediately position chase camera behind the 3D vehicle
-  map.easeTo({
-    center: [s0.lng, s0.lat],
-    zoom: veh.navZoom,
-    pitch: state.is3D ? veh.navPitch : 0,
-    bearing: s0.bearing,
-    padding: { top: 205, bottom: 135, left: 0, right: 0 },
-    duration: 750
-  });
-
-  const firstMsg = route.steps[1]?.text || route.steps[0]?.text || 'Đi thẳng theo tuyến đường';
-  voiceGuide.speak(
-    `Bắt đầu mô phỏng bằng ${veh.label.toLowerCase()} đến ${state.destination?.name || 'điểm đến'}. ${firstMsg}`,
-    { chime: true }
-  );
-
-  updateGuidanceUI(route, 0, 0);
-  state.lastFrameTime = performance.now();
-  state.simRafId = requestAnimationFrame(simTick);
-}
-
-function simTick(now) {
-  if (!state.simRunning) return;
-  const dt = Math.min(0.08, (now - state.lastFrameTime) / 1000);
-  state.lastFrameTime = now;
-
-  const route = activeRoute();
-  if (!route) return;
-
-  if (!state.simPaused) {
-    const veh = VEHICLES[state.vehicleId];
-    // Look ahead to detect upcoming sharp turns -> realistic braking & cornering lean!
-    const here = sampleRouteAtDistance(route, state.simDistance);
-    const ahead = sampleRouteAtDistance(route, state.simDistance + 26);
-    const turnAhead = Math.abs(normalizeAngleDiff(ahead.bearing, here.bearing));
-
-    let targetKmh = veh.cruiseKmh;
-    if (turnAhead > 32) targetKmh = veh.turnKmh;
-    else if (turnAhead > 16) targetKmh = veh.cruiseKmh * 0.68;
-    else if (here.remaining < 45) targetKmh = Math.max(10, here.remaining * 0.45);
-
-    const braking = targetKmh < state.currentSpeedKmh - 2.5;
-    const accelRate = braking ? 28 : 16;
-    const deltaV = targetKmh - state.currentSpeedKmh;
-    state.currentSpeedKmh += Math.sign(deltaV) * Math.min(Math.abs(deltaV), accelRate * dt * state.simSpeedMult);
-
-    const stepMeters = (state.currentSpeedKmh / 3.6) * dt * state.simSpeedMult;
-    state.simDistance += stepMeters;
-
-    if (state.simDistance >= route.distance) {
-      state.simDistance = route.distance;
-      const fin = sampleRouteAtDistance(route, route.distance);
-      vehicleLayer.updatePose({
-        lng: fin.lng,
-        lat: fin.lat,
-        bearing: state.smoothBearing,
-        speedKmh: 0,
-        leanAngle: 0,
-        braking: true
-      });
-      refreshRouteLayers(route.distance);
-      el.maneuverIconBox.innerHTML = maneuverSvg('arrive', 32);
-      el.maneuverDist.textContent = '0 m';
-      el.maneuverText.textContent = `Đã đến ${state.destination?.name || 'nơi'}`;
-      el.navThenPill.classList.add('hidden');
-      el.navEta.textContent = 'Đã đến nơi';
-      el.speedVal.textContent = '0';
-      voiceGuide.speak(`Bạn đã đến nơi: ${state.destination?.name || ''}`, { chime: true, chimeType: 'arrive', interrupt: true });
-      showToast('🎉 Đã hoàn thành hành trình mô phỏng!', 4000);
-      state.simRunning = false;
-      return;
-    }
-
-    const pos = sampleRouteAtDistance(route, state.simDistance);
-    const bearingDiff = normalizeAngleDiff(pos.bearing, state.smoothBearing);
-    state.smoothBearing = (state.smoothBearing + bearingDiff * Math.min(1, dt * 6.5) + 360) % 360;
-
-    // Physical lean angle proportional to turning rate
-    const turnRate = normalizeAngleDiff(pos.bearing, state.lastBearing) / Math.max(0.016, dt);
-    state.lastBearing = pos.bearing;
-    const leanTarget = Math.max(-0.34, Math.min(0.34, (turnRate * Math.PI) / 180 * 0.42));
-
-    vehicleLayer.updatePose({
-      lng: pos.lng,
-      lat: pos.lat,
-      bearing: state.smoothBearing,
-      speedKmh: state.currentSpeedKmh,
-      leanAngle: leanTarget,
-      braking
-    });
-
-    // Update road progress ribbon smoothly without heavy GeoJSON churn
-    if (Math.abs(state.simDistance - state.lastRouteSplitAt) > 2.5) {
-      state.lastRouteSplitAt = state.simDistance;
-      refreshRouteLayers(state.simDistance);
-    }
-
-    updateGuidanceUI(route, state.simDistance, state.currentSpeedKmh);
-
-    if (state.followCamera) {
-      map.jumpTo({
-        center: [pos.lng, pos.lat],
-        zoom: veh.navZoom,
-        pitch: state.is3D ? veh.navPitch : 0,
-        bearing: state.smoothBearing,
-        padding: { top: 205, bottom: 135, left: 0, right: 0 }
-      });
-    }
-  }
-
-  state.simRafId = requestAnimationFrame(simTick);
-}
-
 // ---------- Real GPS Live Navigation ----------
 async function requestWakeLock() {
   try {
@@ -767,17 +855,14 @@ function startGpsNavigation() {
   const route = activeRoute();
   if (!route) return;
   if (!navigator.geolocation) {
-    showToast('Thiết bị không hỗ trợ GPS — đang chuyển sang Chạy thử 3D.');
-    startSimulation();
+    showToast('Thiết bị không hỗ trợ định vị GPS (cần HTTPS và quyền vị trí).', 3600);
     return;
   }
 
   voiceGuide.unlockAudio();
   stopNavigation(false);
-  clearGpsAccuracy();
   requestWakeLock();
 
-  state.navSource = 'gps';
   state.followCamera = true;
   state.activeStepIdx = Math.min(1, route.steps.length - 1);
   state.spokenStages.clear();
@@ -851,7 +936,7 @@ function startGpsNavigation() {
       }
     },
     (err) => {
-      showToast('Không lấy được GPS (cần HTTPS). Bạn có thể bấm "Chạy thử 3D"!', 3600);
+      showToast('Không lấy được GPS. Hãy bật định vị và mở qua HTTPS.', 3600);
       console.warn('GPS error:', err);
     },
     { enableHighAccuracy: true, maximumAge: 1500, timeout: 10000 }
@@ -859,11 +944,6 @@ function startGpsNavigation() {
 }
 
 function stopNavigation(returnToPreview = true) {
-  state.simRunning = false;
-  if (state.simRafId) {
-    cancelAnimationFrame(state.simRafId);
-    state.simRafId = null;
-  }
   if (state.gpsWatchId !== null && navigator.geolocation) {
     navigator.geolocation.clearWatch(state.gpsWatchId);
     state.gpsWatchId = null;
@@ -995,25 +1075,33 @@ if (el.poiChipRow) {
     state.activePoiKey = poiKey;
     btn.classList.add('active');
 
+    const radiusKm = (state.poiRadiusMeters / 1000).toFixed(state.poiRadiusMeters % 1000 === 0 ? 0 : 1).replace('.', ',');
     const catLabel = POI_CATEGORIES[poiKey].label;
-    el.searchResults.innerHTML = `<div style="padding:12px 14px; font-size:13.5px; color:var(--text-subtle);">Đang định vị GPS & tìm ${catLabel.toLowerCase()} gần nhất...</div>`;
+    el.searchResults.innerHTML = `<div style="padding:12px 14px; font-size:13.5px; color:var(--text-subtle);">Đang định vị GPS & tìm ${catLabel.toLowerCase()} trong ${radiusKm} km...</div>`;
     el.searchResults.classList.remove('hidden');
 
     const origin = await getGpsOriginForPoi();
     if (state.activePoiKey !== poiKey) return;
 
     if (!origin.isRealGps) {
-      showToast(`Chưa có GPS thật — đang tìm ${catLabel.toLowerCase()} quanh tâm bản đồ.`);
+      showToast(`Chưa có GPS thật — đang tìm ${catLabel.toLowerCase()} trong ${radiusKm} km quanh tâm bản đồ.`);
     }
 
-    const list = await searchNearbyPois(poiKey, origin);
+    const list = await searchNearbyPois(poiKey, origin, state.poiRadiusMeters);
     if (state.activePoiKey !== poiKey) return;
+
+    showNearbyPoisOnMap(list, origin, state.poiRadiusMeters, true);
 
     el.searchResults.innerHTML = '';
     if (!list.length) {
-      el.searchResults.innerHTML = `<div style="padding:12px 14px; font-size:13.5px; color:var(--text-subtle);">Không tìm thấy ${catLabel.toLowerCase()} nào trong bán kính 3,5 km.</div>`;
+      el.searchResults.innerHTML = `<div style="padding:12px 14px; font-size:13.5px; color:var(--text-subtle);">Không tìm thấy ${catLabel.toLowerCase()} nào trong bán kính ${radiusKm} km.</div>`;
       return;
     }
+
+    const summaryBar = document.createElement('div');
+    summaryBar.style.cssText = 'padding:8px 14px; font-size:12px; font-weight:700; color:var(--text-subtle); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;';
+    summaryBar.innerHTML = `<span>Đã ghim ${list.length} ${catLabel.toLowerCase()} trong ${radiusKm} km</span><span>Gần → xa</span>`;
+    el.searchResults.appendChild(summaryBar);
 
     for (const item of list) {
       const row = document.createElement('button');
@@ -1040,47 +1128,86 @@ if (el.poiChipRow) {
   });
 }
 
-// ---------- Search Autocomplete ----------
+// ---------- Search Autocomplete (Saved Places + All Vietnam Places) ----------
+function filterSavedPlaces(query) {
+  const q = (query || '').trim().toLowerCase();
+  if (!q) return state.savedPlaces.slice(0, 6);
+  return state.savedPlaces.filter(
+    (p) =>
+      (p.name || '').toLowerCase().includes(q) ||
+      (p.subtitle || '').toLowerCase().includes(q)
+  );
+}
+
+function renderSearchResultRow(item, isSaved = false) {
+  const btn = document.createElement('button');
+  btn.className = 'search-result-item';
+  btn.innerHTML = `
+    <div class="pin-badge${isSaved ? ' saved-badge' : ''}">${isSaved ? '★' : maneuverSvg('arrive', 16)}</div>
+    <div style="min-width:0; flex:1;">
+      <div class="search-result-title">${item.name}</div>
+      <div class="search-result-sub">${item.subtitle || `${item.lat.toFixed(4)}, ${item.lng.toFixed(4)}`}</div>
+    </div>
+    ${isSaved ? '<div class="search-result-dist">Đã lưu</div>' : ''}
+  `;
+  btn.addEventListener('click', () => {
+    voiceGuide.unlockAudio();
+    el.searchResults.classList.add('hidden');
+    el.searchInput.value = item.name;
+    el.clearSearchBtn.classList.remove('hidden');
+    el.searchInput.blur();
+    const origin = state.origin || {
+      name: `Vị trí hiện tại (${CITIES[state.cityId].name})`,
+      lng: vehicleLayer.lng,
+      lat: vehicleLayer.lat
+    };
+    planRoute(origin, item);
+  });
+  return btn;
+}
+
+el.searchInput.addEventListener('focus', () => {
+  if (el.searchInput.value.trim().length === 0 && state.savedPlaces.length > 0 && !state.activePoiKey) {
+    el.searchResults.innerHTML = '';
+    for (const saved of filterSavedPlaces('')) {
+      el.searchResults.appendChild(renderSearchResultRow(saved, true));
+    }
+    el.searchResults.classList.remove('hidden');
+  }
+});
+
 let searchDebounce = null;
 el.searchInput.addEventListener('input', () => {
   clearActivePoiChip();
   const q = el.searchInput.value;
   el.clearSearchBtn.classList.toggle('hidden', !q.trim());
   clearTimeout(searchDebounce);
+
+  const savedMatches = filterSavedPlaces(q);
   if (q.trim().length < 2) {
-    el.searchResults.classList.add('hidden');
+    if (savedMatches.length && q.trim().length > 0) {
+      el.searchResults.innerHTML = '';
+      for (const s of savedMatches) el.searchResults.appendChild(renderSearchResultRow(s, true));
+      el.searchResults.classList.remove('hidden');
+    } else {
+      el.searchResults.classList.add('hidden');
+    }
     return;
   }
+
   searchDebounce = setTimeout(async () => {
     const center = map.getCenter();
     const list = await searchPlaces(q, { lng: center.lng, lat: center.lat });
     el.searchResults.innerHTML = '';
-    if (!list.length) {
+    const savedNow = filterSavedPlaces(q);
+    for (const s of savedNow) {
+      el.searchResults.appendChild(renderSearchResultRow(s, true));
+    }
+    if (!list.length && !savedNow.length) {
       el.searchResults.innerHTML = `<div style="padding:12px 14px; font-size:13.5px; color:var(--text-subtle);">Không tìm thấy địa điểm phù hợp.</div>`;
     } else {
       for (const item of list) {
-        const btn = document.createElement('button');
-        btn.className = 'search-result-item';
-        btn.innerHTML = `
-          <div class="pin-badge">${maneuverSvg('arrive', 16)}</div>
-          <div style="min-width:0;">
-            <div class="search-result-title">${item.name}</div>
-            <div class="search-result-sub">${item.subtitle}</div>
-          </div>
-        `;
-        btn.addEventListener('click', () => {
-          voiceGuide.unlockAudio();
-          el.searchResults.classList.add('hidden');
-          el.searchInput.value = item.name;
-          el.searchInput.blur();
-          const origin = state.origin || {
-            name: `Vị trí hiện tại (${CITIES[state.cityId].name})`,
-            lng: vehicleLayer.lng,
-            lat: vehicleLayer.lat
-          };
-          planRoute(origin, item);
-        });
-        el.searchResults.appendChild(btn);
+        el.searchResults.appendChild(renderSearchResultRow(item, false));
       }
     }
     el.searchResults.classList.remove('hidden');
@@ -1133,23 +1260,6 @@ el.voiceBtn.addEventListener('click', () => {
   }
 });
 
-el.layerBtn.addEventListener('click', async () => {
-  state.mapModeIdx = (state.mapModeIdx + 1) % MAP_MODES.length;
-  const m = MAP_MODES[state.mapModeIdx];
-  document.body.classList.toggle('theme-night', m.id === 'night3d');
-  vehicleLayer.setNightMode(m.id === 'night3d');
-  showToast(`Giao diện: ${m.label}`);
-  const style = await buildMapStyle(m.id, { navActive: state.mode === 'nav' });
-  map.setStyle(style, { diff: false });
-});
-
-el.tiltBtn.addEventListener('click', () => {
-  state.is3D = !state.is3D;
-  el.tiltBtn.classList.toggle('active', state.is3D);
-  el.tiltBtn.textContent = state.is3D ? '3D' : '2D';
-  map.easeTo({ pitch: state.is3D ? 58 : 0, duration: 500 });
-});
-
 el.gpsBtn.addEventListener('click', () => {
   if (!navigator.geolocation) {
     showToast('Thiết bị không hỗ trợ GPS.');
@@ -1196,24 +1306,170 @@ el.closePreviewBtn.addEventListener('click', () => {
   map.easeTo({ padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 400 });
 });
 
-el.startSimBtn.addEventListener('click', startSimulation);
 el.startGpsBtn.addEventListener('click', startGpsNavigation);
 el.exitNavBtn.addEventListener('click', () => stopNavigation(true));
 
-el.simPauseBtn.addEventListener('click', () => {
-  state.simPaused = !state.simPaused;
-  el.simPauseBtn.textContent = state.simPaused ? 'Tiếp tục' : 'Tạm dừng';
-  el.simPauseBtn.classList.toggle('active', !state.simPaused);
-});
+if (el.clearPoiPinsBtn) {
+  el.clearPoiPinsBtn.addEventListener('click', () => {
+    clearActivePoiChip();
+    clearNearbyPoisOnMap();
+    showToast('Đã ẩn các ghim tiện ích trên bản đồ.');
+  });
+}
 
-document.querySelectorAll('[data-sim-speed]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    state.simSpeedMult = parseFloat(btn.dataset.simSpeed) || 1;
-    document.querySelectorAll('[data-sim-speed]').forEach((b) => {
-      b.classList.toggle('active', b === btn);
-    });
+if (el.saveDestBtn) {
+  el.saveDestBtn.addEventListener('click', () => {
+    if (!state.destination) return;
+    openSavePlaceModal(state.destination);
+  });
+}
+
+if (el.saveCurrentCenterBtn) {
+  el.saveCurrentCenterBtn.addEventListener('click', async () => {
+    const targetCoord = state.gpsCoords
+      ? { lng: state.gpsCoords.lng, lat: state.gpsCoords.lat }
+      : map.getCenter();
+    showToast('Đang lấy tên địa điểm...');
+    const place = await reverseGeocode(targetCoord.lng, targetCoord.lat);
+    openSavePlaceModal(place);
+  });
+}
+
+// ---------- Settings Modal Wiring ----------
+async function applyMapMode(modeIdx) {
+  state.mapModeIdx = ((modeIdx % MAP_MODES.length) + MAP_MODES.length) % MAP_MODES.length;
+  const m = MAP_MODES[state.mapModeIdx];
+  document.body.classList.toggle('theme-night', m.id === 'night3d');
+  vehicleLayer.setNightMode(m.id === 'night3d');
+  showToast(`Giao diện: ${m.label}`);
+  syncSettingsUI();
+  const style = await buildMapStyle(m.id, { navActive: state.mode === 'nav' });
+  map.setStyle(style, { diff: false });
+}
+
+function toggle3DView() {
+  state.is3D = !state.is3D;
+  el.tiltBtn.classList.toggle('active', state.is3D);
+  el.tiltBtn.textContent = state.is3D ? '3D' : '2D';
+  map.easeTo({ pitch: state.is3D ? 58 : 0, duration: 500 });
+  syncSettingsUI();
+}
+
+function syncSettingsUI() {
+  document.querySelectorAll('[data-map-mode]').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.mapMode) === state.mapModeIdx);
+  });
+  document.querySelectorAll('[data-radius]').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.radius) === state.poiRadiusMeters);
+  });
+  if (el.settingVoiceToggleBtn) {
+    el.settingVoiceToggleBtn.textContent = voiceGuide.enabled ? 'Đang bật' : 'Đang tắt';
+    el.settingVoiceToggleBtn.classList.toggle('active', voiceGuide.enabled);
+  }
+  if (el.setting3DToggleBtn) {
+    el.setting3DToggleBtn.textContent = state.is3D ? 'Đang bật' : 'Đang tắt';
+    el.setting3DToggleBtn.classList.toggle('active', state.is3D);
+  }
+  if (el.settingSavedCount) {
+    el.settingSavedCount.textContent = String(state.savedPlaces.length);
+  }
+}
+
+el.layerBtn.addEventListener('click', () => applyMapMode(state.mapModeIdx + 1));
+el.tiltBtn.addEventListener('click', toggle3DView);
+
+if (el.settingsBtn) {
+  el.settingsBtn.addEventListener('click', () => {
+    syncSettingsUI();
+    el.settingsModal.classList.remove('hidden');
+  });
+}
+if (el.closeSettingsBtn) {
+  el.closeSettingsBtn.addEventListener('click', () => el.settingsModal.classList.add('hidden'));
+}
+if (el.settingsModal) {
+  el.settingsModal.addEventListener('click', (e) => {
+    if (e.target === el.settingsModal) el.settingsModal.classList.add('hidden');
+  });
+}
+document.querySelectorAll('[data-map-mode]').forEach((b) => {
+  b.addEventListener('click', () => applyMapMode(Number(b.dataset.mapMode) || 0));
+});
+document.querySelectorAll('[data-radius]').forEach((b) => {
+  b.addEventListener('click', () => {
+    const r = Number(b.dataset.radius) || 5000;
+    state.poiRadiusMeters = r;
+    try {
+      localStorage.setItem(POI_RADIUS_KEY, String(r));
+    } catch {
+      // Ignore
+    }
+    syncSettingsUI();
+    showToast(`Bán kính tìm tiện ích: ${r / 1000} km`);
   });
 });
+if (el.settingVoiceToggleBtn) {
+  el.settingVoiceToggleBtn.addEventListener('click', () => {
+    el.voiceBtn.click();
+    syncSettingsUI();
+  });
+}
+if (el.settingTestVoiceBtn) {
+  el.settingTestVoiceBtn.addEventListener('click', () => {
+    voiceGuide.unlockAudio();
+    voiceGuide.speak('Trong 200 mét, rẽ phải vào đường Lê Lợi. Chúc bạn lái xe an toàn!', { chime: true, interrupt: true });
+  });
+}
+if (el.setting3DToggleBtn) {
+  el.setting3DToggleBtn.addEventListener('click', toggle3DView);
+}
+if (el.clearSavedPlacesBtn) {
+  el.clearSavedPlacesBtn.addEventListener('click', () => {
+    state.savedPlaces = [];
+    persistSavedPlaces();
+    renderSavedPlaces();
+    refreshSavedPlacesLayer();
+    syncSettingsUI();
+    showToast('Đã xóa toàn bộ địa chỉ đã lưu.');
+  });
+}
+
+// ---------- Save Place Modal Wiring ----------
+document.querySelectorAll('[data-save-tag]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    el.savePlaceNameInput.value = btn.dataset.saveTag;
+  });
+});
+if (el.closeSavePlaceBtn) {
+  el.closeSavePlaceBtn.addEventListener('click', () => el.savePlaceModal.classList.add('hidden'));
+}
+if (el.savePlaceModal) {
+  el.savePlaceModal.addEventListener('click', (e) => {
+    if (e.target === el.savePlaceModal) el.savePlaceModal.classList.add('hidden');
+  });
+}
+if (el.confirmSavePlaceBtn) {
+  el.confirmSavePlaceBtn.addEventListener('click', () => {
+    const target = state.pendingSaveTarget;
+    if (!target) return;
+    const name = el.savePlaceNameInput.value.trim() || target.name || 'Địa điểm đã lưu';
+    const entry = {
+      id: `sp_${Date.now()}`,
+      name,
+      subtitle: target.subtitle || `${target.lat.toFixed(5)}, ${target.lng.toFixed(5)}`,
+      lng: target.lng,
+      lat: target.lat,
+      createdAt: Date.now()
+    };
+    state.savedPlaces.unshift(entry);
+    persistSavedPlaces();
+    renderSavedPlaces();
+    refreshSavedPlacesLayer();
+    el.savePlaceModal.classList.add('hidden');
+    state.pendingSaveTarget = null;
+    showToast(`Đã lưu "${name}" lên bản đồ!`);
+  });
+}
 
 el.stepsToggleBtn.addEventListener('click', openStepsModal);
 el.navMainCard.addEventListener('click', openStepsModal);
@@ -1222,7 +1478,10 @@ el.stepsModal.addEventListener('click', (e) => {
   if (e.target === el.stepsModal) el.stepsModal.classList.add('hidden');
 });
 
-el.installIosBtn.addEventListener('click', () => el.iosModal.classList.remove('hidden'));
+el.installIosBtn.addEventListener('click', () => {
+  if (el.settingsModal) el.settingsModal.classList.add('hidden');
+  el.iosModal.classList.remove('hidden');
+});
 el.closeIosBtn.addEventListener('click', () => el.iosModal.classList.add('hidden'));
 el.iosModal.addEventListener('click', (e) => {
   if (e.target === el.iosModal) el.iosModal.classList.add('hidden');

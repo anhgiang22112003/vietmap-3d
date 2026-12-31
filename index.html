@@ -53,11 +53,10 @@
           <line x1="6" y1="6" x2="18" y2="18"></line>
         </svg>
       </button>
-      <button id="installIosBtn" class="icon-btn primary-tint" title="Cài lên iPhone" aria-label="Hướng dẫn cài lên iPhone">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 3v12"></path>
-          <path d="m7 8 5-5 5 5"></path>
-          <path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"></path>
+      <button id="settingsBtn" class="icon-btn primary-tint" title="Cài đặt bản đồ & ứng dụng" aria-label="Cài đặt">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
         </svg>
       </button>
     </div>
@@ -152,7 +151,6 @@
         <div id="maneuverDist" class="maneuver-distance">0 m</div>
         <div id="maneuverText" class="maneuver-instruction">Đang chuẩn bị lộ trình...</div>
       </div>
-      <span id="simBadge" class="sim-badge hidden">Mô phỏng</span>
     </div>
     <div id="navThenPill" class="nav-then-pill hidden">
       <strong>Sau đó:</strong>
@@ -211,14 +209,17 @@
 
   <!-- Bottom Sheet -->
   <main class="bottom-sheet-wrap">
-    <!-- Mode 1: Explore / Quick Routes -->
+    <!-- Mode 1: Explore / Saved Places & Nearby POI Status -->
     <div id="exploreSheet" class="bottom-sheet">
       <div class="sheet-handle"></div>
       <div class="section-label">
-        <span>Chạy thử đường thật 3D</span>
-        <span style="font-weight:600; text-transform:none; letter-spacing:0;">Chạm bản đồ để chọn đích</span>
+        <span>Địa điểm đã lưu</span>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button id="clearPoiPinsBtn" class="mini-text-btn hidden" type="button">Ẩn ghim 5 km</button>
+          <button id="saveCurrentCenterBtn" class="mini-text-btn" type="button">+ Lưu vị trí</button>
+        </div>
       </div>
-      <div id="quickRoutesList" class="quick-routes"></div>
+      <div id="savedPlacesList" class="quick-routes"></div>
     </div>
 
     <!-- Mode 2: Route Preview -->
@@ -246,11 +247,11 @@
           </svg>
           Bắt đầu GPS
         </button>
-        <button id="startSimBtn" class="btn btn-primary">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
-            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+        <button id="saveDestBtn" class="btn btn-secondary">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
           </svg>
-          Chạy thử 3D
+          Lưu địa chỉ
         </button>
       </div>
     </div>
@@ -262,6 +263,7 @@
           <div id="navEta" class="eta-main">12 phút</div>
           <div id="navMeta" class="eta-sub">4,2 km · Đến 14:25</div>
         </div>
+        <button id="navSwapVehicleBtn" class="speed-pill" title="Đổi Xe máy / Ô tô">Đổi xe</button>
         <button id="stepsToggleBtn" class="icon-btn" title="Xem tất cả các bước" aria-label="Danh sách chỉ dẫn">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
             <line x1="8" y1="6" x2="21" y2="6"></line>
@@ -275,14 +277,6 @@
         <button id="exitNavBtn" class="btn btn-secondary" style="padding:10px 14px; color:#dc2626;">
           Thoát
         </button>
-      </div>
-
-      <div id="simControlsStrip" class="sim-controls-strip hidden">
-        <button id="simPauseBtn" class="speed-pill active">Tạm dừng</button>
-        <button class="speed-pill active" data-sim-speed="1">1x</button>
-        <button class="speed-pill" data-sim-speed="2">2x</button>
-        <button class="speed-pill" data-sim-speed="4">4x</button>
-        <button id="navSwapVehicleBtn" class="speed-pill" style="margin-left:auto;">Đổi xe</button>
       </div>
     </div>
   </main>
@@ -323,6 +317,99 @@
         </div>
         <button id="testVoiceBtn" class="btn btn-primary" style="width:100%; margin-top:10px;">
           Nghe thử giọng nói chỉ đường
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="overlay-modal hidden" role="dialog" aria-modal="true" aria-label="Cài đặt bản đồ">
+    <div class="modal-card">
+      <div class="modal-header">
+        <span class="modal-title">Cài đặt</span>
+        <button id="closeSettingsBtn" class="icon-btn" aria-label="Đóng">✕</button>
+      </div>
+      <div class="modal-body settings-body">
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">Chế độ bản đồ</div>
+            <div class="setting-sub">Chọn giao diện ban ngày, ban đêm hoặc vệ tinh</div>
+          </div>
+          <div id="settingMapModes" class="setting-pills">
+            <button class="speed-pill active" data-map-mode="0">3D Sáng</button>
+            <button class="speed-pill" data-map-mode="1">Ban đêm</button>
+            <button class="speed-pill" data-map-mode="2">Vệ tinh</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">Bán kính tìm tiện ích</div>
+            <div class="setting-sub">Cây xăng, nhà hàng, cà phê, ATM quanh GPS</div>
+          </div>
+          <div id="settingRadiusBtns" class="setting-pills">
+            <button class="speed-pill" data-radius="3000">3 km</button>
+            <button class="speed-pill active" data-radius="5000">5 km</button>
+            <button class="speed-pill" data-radius="10000">10 km</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">Giọng nói chỉ đường tiếng Việt</div>
+            <div class="setting-sub">Đọc tên đường và thông báo trước khúc cua</div>
+          </div>
+          <div class="setting-pills">
+            <button id="settingVoiceToggleBtn" class="speed-pill active" type="button">Đang bật</button>
+            <button id="settingTestVoiceBtn" class="speed-pill" type="button">Nghe thử</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">Góc nhìn 3D</div>
+            <div class="setting-sub">Nghiêng bản đồ với tòa nhà 3D</div>
+          </div>
+          <button id="setting3DToggleBtn" class="speed-pill active" type="button">Đang bật</button>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">Địa chỉ đã lưu (<span id="settingSavedCount">0</span>)</div>
+            <div class="setting-sub">Tìm nhanh trong ô tìm kiếm hoặc trên bản đồ</div>
+          </div>
+          <button id="clearSavedPlacesBtn" class="speed-pill" style="color:#dc2626;" type="button">Xóa hết</button>
+        </div>
+
+        <div class="setting-row" style="border-bottom:none;">
+          <div>
+            <div class="setting-title">Cài app lên màn hình chính iPhone</div>
+            <div class="setting-sub">Mở toàn màn hình, dùng GPS & giọng nói mượt</div>
+          </div>
+          <button id="installIosBtn" class="speed-pill active" type="button">Xem hướng dẫn</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Save Place Modal -->
+  <div id="savePlaceModal" class="overlay-modal hidden" role="dialog" aria-modal="true" aria-label="Lưu địa chỉ">
+    <div class="modal-card">
+      <div class="modal-header">
+        <span class="modal-title">Lưu địa chỉ vào bản đồ</span>
+        <button id="closeSavePlaceBtn" class="icon-btn" aria-label="Đóng">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="font-size:12.5px; color:var(--text-subtle); margin-bottom:8px;">Chọn nhãn nhanh hoặc đặt tên riêng:</div>
+        <div class="setting-pills" style="margin-bottom:10px;">
+          <button class="speed-pill save-tag-btn" data-save-tag="Nhà riêng" type="button">Nhà riêng</button>
+          <button class="speed-pill save-tag-btn" data-save-tag="Cơ quan" type="button">Cơ quan</button>
+          <button class="speed-pill save-tag-btn" data-save-tag="Yêu thích" type="button">Yêu thích</button>
+        </div>
+        <input id="savePlaceNameInput" class="modal-input" type="text" placeholder="Tên gợi nhớ (vd: Nhà bạn, Quán quen...)" />
+        <div id="savePlaceAddrPreview" style="font-size:12px; color:var(--text-subtle); margin-top:6px;"></div>
+        <button id="confirmSavePlaceBtn" class="btn btn-primary" style="width:100%; margin-top:12px;" type="button">
+          Lưu địa chỉ này
         </button>
       </div>
     </div>
