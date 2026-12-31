@@ -75,16 +75,67 @@ function escapeOverpassRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function normalizeVnText(str) {
+  return (str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scorePlaceMatch(item, fullQueryNorm, streetQueryNorm, houseNum) {
+  const hayName = normalizeVnText(item.name);
+  const haySub = normalizeVnText(item.subtitle);
+  const hayAll = `${hayName} ${haySub}`;
+
+  let score = 0;
+  const targetStreet = streetQueryNorm || fullQueryNorm;
+  const tokens = targetStreet.split(' ').filter((t) => t.length >= 2);
+  let tokenHits = 0;
+  for (const t of tokens) {
+    if (hayAll.includes(t)) tokenHits++;
+  }
+  const streetRatio = tokens.length ? tokenHits / tokens.length : 0;
+
+  if (hayName === targetStreet || hayAll.includes(targetStreet)) {
+    score += 65;
+  } else {
+    score += streetRatio * 45;
+  }
+
+  if (houseNum) {
+    const houseRe = new RegExp(`(^|\\s|,)${escapeOverpassRegex(houseNum)}(\\s|,|$)`, 'i');
+    const hasHouse = houseRe.test(hayAll);
+    if (hasHouse && streetRatio >= 0.8) {
+      score += 50; // Exact house number + exact street!
+    } else if (hasHouse && streetRatio < 0.5) {
+      score -= 25; // Wrong street that merely shares the house number
+    }
+  }
+
+  // Slight proximity bonus within 30km
+  if (Number.isFinite(item.distanceMeters)) {
+    score += Math.max(0, 12 - item.distanceMeters / 3000);
+  }
+  return score;
+}
+
 export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.7769 }, limit = 10) {
   const q = query.trim();
   if (!q) return [];
   const originCoord = [biasCenter.lng, biasCenter.lat];
 
-  const fetchPhoton = async () => {
+  const houseMatch = q.match(/^(\d+[a-zA-Z]?(?:\/\d+[a-zA-Z]?)?)\s+(.+)$/);
+  const houseNum = houseMatch ? houseMatch[1] : null;
+  const streetOnly = houseMatch ? houseMatch[2].trim() : null;
+
+  const fetchPhoton = async (queryText) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
-      const url = `${PHOTON_URL}/api/?q=${encodeURIComponent(q)}&limit=${limit}&lat=${biasCenter.lat}&lon=${biasCenter.lng}&lang=default`;
+      const url = `${PHOTON_URL}/api/?q=${encodeURIComponent(queryText)}&limit=${limit}&lat=${biasCenter.lat}&lon=${biasCenter.lng}&lang=default`;
       const res = await fetch(url, { signal: controller.signal });
       if (!res.ok) return [];
       const data = await res.json();
@@ -93,7 +144,10 @@ export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.
           const p = f.properties || {};
           const [lng, lat] = f.geometry.coordinates;
           if (!isInVietnam(lng, lat)) return null;
-          const name = p.name || p.street || p.city || 'Địa điểm';
+          const baseName = p.name || p.street || p.city || 'Địa điểm';
+          const name = p.housenumber && !baseName.includes(p.housenumber) && baseName === p.street
+            ? `${p.housenumber} ${baseName}`
+            : baseName;
           return {
             name,
             subtitle: formatPhotonAddress(p, name),
@@ -108,12 +162,12 @@ export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.
     }
   };
 
-  const fetchNominatim = async () => {
+  const fetchNominatim = async (queryText) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6000);
     try {
       const viewbox = `${(biasCenter.lng - 0.35).toFixed(4)},${(biasCenter.lat + 0.35).toFixed(4)},${(biasCenter.lng + 0.35).toFixed(4)},${(biasCenter.lat - 0.35).toFixed(4)}`;
-      const url = `${NOMINATIM_URL}/search?format=jsonv2&q=${encodeURIComponent(q)}&limit=${Math.min(limit, 8)}&accept-language=vi&countrycodes=vn&addressdetails=1&namedetails=1&viewbox=${viewbox}`;
+      const url = `${NOMINATIM_URL}/search?format=jsonv2&q=${encodeURIComponent(queryText)}&limit=${Math.min(limit, 8)}&accept-language=vi&countrycodes=vn&addressdetails=1&namedetails=1&viewbox=${viewbox}`;
       const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
       if (!res.ok) return [];
       const list = await res.json();
@@ -132,11 +186,13 @@ export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.
     }
   };
 
-  const [photonRes, nomRes] = await Promise.allSettled([fetchPhoton(), fetchNominatim()]);
-  let combined = [
-    ...(nomRes.status === 'fulfilled' ? nomRes.value : []),
-    ...(photonRes.status === 'fulfilled' ? photonRes.value : [])
-  ];
+  const tasks = [fetchPhoton(q), fetchNominatim(q)];
+  if (houseNum && streetOnly && streetOnly.length >= 3) {
+    tasks.push(fetchPhoton(streetOnly), fetchNominatim(streetOnly));
+  }
+
+  const settled = await Promise.allSettled(tasks);
+  let combined = settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
 
   // Fallback to Overpass name search within 25km for shop/restaurant names directly on the OSM map
   if (combined.length === 0 && q.length >= 3) {
@@ -184,7 +240,7 @@ export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.
     const existingIdx = deduped.findIndex(
       (k) =>
         k.name.toLowerCase() === item.name.toLowerCase() &&
-        distanceMeters([k.lng, k.lat], [item.lng, item.lat]) < 80
+        distanceMeters([k.lng, k.lat], [item.lng, item.lat]) < 120
     );
     if (existingIdx === -1) {
       deduped.push(item);
@@ -193,7 +249,31 @@ export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.
     }
   }
 
-  return deduped.slice(0, limit);
+  const fullNorm = normalizeVnText(q);
+  const streetNorm = streetOnly ? normalizeVnText(streetOnly) : null;
+
+  deduped.forEach((item) => {
+    item._score = scorePlaceMatch(item, fullNorm, streetNorm, houseNum);
+  });
+  deduped.sort((a, b) => b._score - a._score);
+
+  // If user typed a house number (e.g. "160 đường láng") and the exact house isn't mapped on that street,
+  // annotate the matching street result clearly so the user knows!
+  const houseRe = houseNum ? new RegExp(`(^|\\s|,)${escapeOverpassRegex(houseNum)}(\\s|,|$)`, 'i') : null;
+  const cleaned = deduped.slice(0, limit).map(({ _score, ...rest }) => {
+    if (houseNum && streetNorm && normalizeVnText(`${rest.name} ${rest.subtitle}`).includes(streetNorm)) {
+      const hasExactHouse = houseRe.test(normalizeVnText(`${rest.name} ${rest.subtitle}`));
+      if (!hasExactHouse) {
+        return {
+          ...rest,
+          subtitle: `Chưa có số ${houseNum} trên OSM · ${rest.subtitle}`
+        };
+      }
+    }
+    return rest;
+  });
+
+  return cleaned;
 }
 
 export async function reverseGeocode(lng, lat) {
