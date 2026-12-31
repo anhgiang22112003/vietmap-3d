@@ -339,6 +339,10 @@ export function addRouteLayers(map) {
 
   const emptyFC = { type: 'FeatureCollection', features: [] };
 
+  if (!map.getSource('gps-accuracy')) {
+    map.addSource('gps-accuracy', { type: 'geojson', data: emptyFC });
+  }
+
   const sources = ['route-alts', 'route-active', 'route-completed', 'route-turn-focus'];
   for (const s of sources) {
     if (!map.getSource(s)) {
@@ -354,6 +358,37 @@ export function addRouteLayers(map) {
       beforeId = l.id;
       break;
     }
+  }
+
+  // Real GPS accuracy circle (±m) on the ground
+  if (!map.getLayer('gps-accuracy-fill')) {
+    map.addLayer(
+      {
+        id: 'gps-accuracy-fill',
+        type: 'fill',
+        source: 'gps-accuracy',
+        paint: {
+          'fill-color': '#0284C7',
+          'fill-opacity': 0.14
+        }
+      },
+      beforeId
+    );
+  }
+  if (!map.getLayer('gps-accuracy-stroke')) {
+    map.addLayer(
+      {
+        id: 'gps-accuracy-stroke',
+        type: 'line',
+        source: 'gps-accuracy',
+        paint: {
+          'line-color': '#0284C7',
+          'line-width': 1.8,
+          'line-opacity': 0.58
+        }
+      },
+      beforeId
+    );
   }
 
   // Alternative routes (subtle gray-blue selectable paths)

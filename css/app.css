@@ -939,3 +939,148 @@ body.theme-night .speed-pill.active {
   gap: 7px;
   cursor: pointer;
 }
+
+/* ---------- 1-Tap Nearby POI Chips ---------- */
+.poi-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.poi-chip-row::-webkit-scrollbar {
+  display: none;
+}
+
+.poi-chip {
+  border: 1px solid var(--border);
+  background: var(--bg-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: var(--text-main);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 11px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  box-shadow: var(--shadow-md);
+  transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.poi-chip:active {
+  transform: scale(0.95);
+}
+
+.poi-chip.active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.search-result-dist {
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-strong);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ---------- Route Alternative Labels ("Nhanh nhất" / "Ngắn nhất") ---------- */
+.alt-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.alt-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+}
+
+.alt-badge.badge-fastest {
+  background: rgba(15, 118, 110, 0.14);
+  color: #0f766e;
+}
+
+.alt-badge.badge-shortest {
+  background: rgba(2, 132, 199, 0.14);
+  color: #0369a1;
+}
+
+.alt-badge.badge-alt {
+  background: var(--bg-chip);
+  color: var(--text-subtle);
+}
+
+body.theme-night .alt-badge.badge-fastest {
+  background: rgba(20, 184, 166, 0.22);
+  color: #5eead4;
+}
+
+body.theme-night .alt-badge.badge-shortest {
+  background: rgba(56, 189, 248, 0.22);
+  color: #7dd3fc;
+}
+
+/* ---------- Live GPS Accuracy Pill (±m) ---------- */
+.gps-accuracy-pill {
+  position: fixed;
+  top: calc(var(--safe-top) + 156px);
+  left: 12px;
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--bg-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-main);
+  pointer-events: none;
+}
+
+.gps-accuracy-pill .gps-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #0284c7;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.25);
+}
+
+.gps-accuracy-pill.accuracy-good .gps-dot {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25);
+}
+
+.gps-accuracy-pill.accuracy-mid .gps-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.25);
+}
+
+.gps-accuracy-pill.accuracy-low .gps-dot {
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.25);
+}
