@@ -878,10 +878,121 @@ async function requestWakeLock() {
   }
 }
 
+function postToExpo(payload) {
+  if (typeof window !== 'undefined' && window.ReactNativeWebView) {
+    try {
+      window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+const isExpoWebView = () => typeof window !== 'undefined' && Boolean(window.ReactNativeWebView);
+
+let pendingExpoGpsResolvers = [];
+
+window.__expoReceiveGps = (payload) => {
+  if (!payload || !Number.isFinite(payload.lng) || !Number.isFinite(payload.lat)) return;
+  const { lng, lat, heading, speed, accuracy } = payload;
+  updateGpsAccuracy(lng, lat, accuracy);
+
+  if (pendingExpoGpsResolvers.length > 0) {
+    const resolvers = pendingExpoGpsResolvers;
+    pendingExpoGpsResolvers = [];
+    resolvers.forEach((r) => r({ lng, lat, accuracy, heading, speed }));
+  }
+
+  if (state.mode === 'nav') {
+    handleLiveGpsSample({ lng, lat, heading, speed, accuracy });
+  } else if (state.mode === 'explore') {
+    vehicleLayer.updatePose({ lng, lat });
+  }
+};
+
+function requestExpoGpsOnce(timeoutMs = 5500) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingExpoGpsResolvers = pendingExpoGpsResolvers.filter((fn) => fn !== done);
+      resolve(null);
+    }, timeoutMs);
+    const done = (coords) => {
+      clearTimeout(timer);
+      resolve(coords);
+    };
+    pendingExpoGpsResolvers.push(done);
+    postToExpo({ type: 'REQUEST_GPS' });
+  });
+}
+
+async function handleLiveGpsSample({ lng, lat, heading, speed, accuracy }) {
+  updateGpsAccuracy(lng, lat, accuracy);
+  const curRoute = activeRoute();
+  if (!curRoute) return;
+
+  const speedKmh = Number.isFinite(speed) && speed >= 0 ? speed * 3.6 : 0;
+  const proj = projectPointOntoRoute(curRoute, lng, lat);
+
+  // Automatic off-route recalculation like Google Maps!
+  if (proj.offRouteMeters > 48 && Date.now() - state.lastRerouteAt > 12000 && state.destination) {
+    state.lastRerouteAt = Date.now();
+    voiceGuide.speak('Đang tính lại đường đi', { chime: true, chimeType: 'warn', interrupt: true });
+    showToast('Đang tính lại tuyến đường mới...');
+    try {
+      const newRoutes = await fetchRoutes({ name: 'Vị trí hiện tại', lng, lat }, state.destination, state.vehicleId);
+      state.routes = newRoutes;
+      state.selectedRouteIdx = 0;
+      state.activeStepIdx = Math.min(1, newRoutes[0].steps.length - 1);
+      state.spokenStages.clear();
+      refreshRouteLayers(0);
+    } catch {
+      // Keep current route
+    }
+    return;
+  }
+
+  const sampled = sampleRouteAtDistance(curRoute, proj.alongMeters);
+  const targetBearing = Number.isFinite(heading) && heading >= 0 && speedKmh > 3 ? heading : sampled.bearing;
+  const diff = normalizeAngleDiff(targetBearing, state.smoothBearing);
+  state.smoothBearing = (state.smoothBearing + diff * 0.45 + 360) % 360;
+
+  vehicleLayer.updatePose({
+    lng,
+    lat,
+    bearing: state.smoothBearing,
+    speedKmh,
+    leanAngle: 0,
+    braking: false
+  });
+
+  refreshRouteLayers(proj.alongMeters);
+  updateGuidanceUI(curRoute, proj.alongMeters, speedKmh);
+
+  if (proj.alongMeters >= curRoute.distance - 20) {
+    voiceGuide.speak(`Bạn đã đến nơi: ${state.destination?.name || ''}`, { chime: true, chimeType: 'arrive', interrupt: true });
+    showToast('🎉 Bạn đã đến điểm đến!', 4000);
+    postToExpo({ type: 'HAPTIC', style: 'success' });
+  }
+
+  if (state.followCamera) {
+    const veh = VEHICLES[state.vehicleId];
+    map.easeTo({
+      center: [lng, lat],
+      zoom: veh.navZoom,
+      pitch: state.is3D ? veh.navPitch : 0,
+      bearing: state.smoothBearing,
+      padding: { top: 205, bottom: 135, left: 0, right: 0 },
+      duration: 550
+    });
+  }
+}
+
 function startGpsNavigation() {
   const route = activeRoute();
   if (!route) return;
-  if (!navigator.geolocation) {
+  if (!isExpoWebView() && !navigator.geolocation) {
     showToast('Thiết bị không hỗ trợ định vị GPS (cần HTTPS và quyền vị trí).', 3600);
     return;
   }
@@ -897,70 +1008,20 @@ function startGpsNavigation() {
   applyNavBuildingClarity(true);
   refreshRouteLayers(0);
 
+  postToExpo({ type: 'START_NAV' });
+  postToExpo({ type: 'HAPTIC', style: 'medium' });
+
   showToast('Đang theo dõi vị trí GPS thực tế...');
   voiceGuide.speak(`Bắt đầu chỉ đường đến ${state.destination?.name || 'điểm đến'}`, { chime: true });
+
+  if (isExpoWebView()) {
+    return;
+  }
 
   state.gpsWatchId = navigator.geolocation.watchPosition(
     async (pos) => {
       const { longitude: lng, latitude: lat, heading, speed, accuracy } = pos.coords;
-      updateGpsAccuracy(lng, lat, accuracy);
-      const curRoute = activeRoute();
-      if (!curRoute) return;
-
-      const speedKmh = Number.isFinite(speed) && speed >= 0 ? speed * 3.6 : 0;
-      const proj = projectPointOntoRoute(curRoute, lng, lat);
-
-      // Automatic off-route recalculation like Google Maps!
-      if (proj.offRouteMeters > 48 && Date.now() - state.lastRerouteAt > 12000 && state.destination) {
-        state.lastRerouteAt = Date.now();
-        voiceGuide.speak('Đang tính lại đường đi', { chime: true, chimeType: 'warn', interrupt: true });
-        showToast('Đang tính lại tuyến đường mới...');
-        try {
-          const newRoutes = await fetchRoutes({ name: 'Vị trí hiện tại', lng, lat }, state.destination, state.vehicleId);
-          state.routes = newRoutes;
-          state.selectedRouteIdx = 0;
-          state.activeStepIdx = Math.min(1, newRoutes[0].steps.length - 1);
-          state.spokenStages.clear();
-          refreshRouteLayers(0);
-        } catch {
-          // Keep current route
-        }
-        return;
-      }
-
-      const sampled = sampleRouteAtDistance(curRoute, proj.alongMeters);
-      const targetBearing = Number.isFinite(heading) && speedKmh > 3 ? heading : sampled.bearing;
-      const diff = normalizeAngleDiff(targetBearing, state.smoothBearing);
-      state.smoothBearing = (state.smoothBearing + diff * 0.45 + 360) % 360;
-
-      vehicleLayer.updatePose({
-        lng,
-        lat,
-        bearing: state.smoothBearing,
-        speedKmh,
-        leanAngle: 0,
-        braking: false
-      });
-
-      refreshRouteLayers(proj.alongMeters);
-      updateGuidanceUI(curRoute, proj.alongMeters, speedKmh);
-
-      if (proj.alongMeters >= curRoute.distance - 20) {
-        voiceGuide.speak(`Bạn đã đến nơi: ${state.destination?.name || ''}`, { chime: true, chimeType: 'arrive', interrupt: true });
-        showToast('🎉 Bạn đã đến điểm đến!', 4000);
-      }
-
-      if (state.followCamera) {
-        const veh = VEHICLES[state.vehicleId];
-        map.easeTo({
-          center: [lng, lat],
-          zoom: veh.navZoom,
-          pitch: state.is3D ? veh.navPitch : 0,
-          bearing: state.smoothBearing,
-          padding: { top: 205, bottom: 135, left: 0, right: 0 },
-          duration: 550
-        });
-      }
+      await handleLiveGpsSample({ lng, lat, heading, speed, accuracy });
     },
     (err) => {
       showToast('Không lấy được GPS. Hãy bật định vị và mở qua HTTPS.', 3600);
@@ -971,6 +1032,7 @@ function startGpsNavigation() {
 }
 
 function stopNavigation(returnToPreview = true) {
+  postToExpo({ type: 'STOP_NAV' });
   if (state.gpsWatchId !== null && navigator.geolocation) {
     navigator.geolocation.clearWatch(state.gpsWatchId);
     state.gpsWatchId = null;
@@ -1044,19 +1106,34 @@ function clearActivePoiChip() {
   }
 }
 
-function getGpsOriginForPoi() {
-  return new Promise((resolve) => {
-    const freshGps = state.gpsCoords && Date.now() - state.gpsCoords.updatedAt < 45000;
-    if (freshGps) {
-      resolve({
-        name: 'Vị trí của tôi',
-        lng: state.gpsCoords.lng,
-        lat: state.gpsCoords.lat,
-        isRealGps: true
-      });
-      return;
-    }
+async function getGpsOriginForPoi() {
+  const freshGps = state.gpsCoords && Date.now() - state.gpsCoords.updatedAt < 45000;
+  if (freshGps) {
+    return {
+      name: 'Vị trí của tôi',
+      lng: state.gpsCoords.lng,
+      lat: state.gpsCoords.lat,
+      isRealGps: true
+    };
+  }
 
+  if (isExpoWebView()) {
+    const coords = await requestExpoGpsOnce(5500);
+    if (coords) {
+      state.origin = { name: 'Vị trí của tôi', lng: coords.lng, lat: coords.lat };
+      vehicleLayer.updatePose({ lng: coords.lng, lat: coords.lat });
+      map.flyTo({ center: [coords.lng, coords.lat], zoom: Math.max(map.getZoom(), 15.8), pitch: state.is3D ? 52 : 0, duration: 750 });
+      return { name: 'Vị trí của tôi', lng: coords.lng, lat: coords.lat, isRealGps: true };
+    }
+    const fallback = state.origin || {
+      name: `Vị trí hiện tại (${CITIES[state.cityId].name})`,
+      lng: vehicleLayer.lng,
+      lat: vehicleLayer.lat
+    };
+    return { ...fallback, isRealGps: false };
+  }
+
+  return new Promise((resolve) => {
     if (!navigator.geolocation) {
       const c = map.getCenter();
       resolve({ name: `Vị trí hiện tại (${CITIES[state.cityId].name})`, lng: c.lng, lat: c.lat, isRealGps: false });
@@ -1357,7 +1434,24 @@ el.voiceBtn.addEventListener('click', () => {
   }
 });
 
-el.gpsBtn.addEventListener('click', () => {
+el.gpsBtn.addEventListener('click', async () => {
+  if (isExpoWebView()) {
+    showToast('Đang lấy GPS từ iPhone...');
+    const coords = await requestExpoGpsOnce(7000);
+    if (coords) {
+      state.origin = { name: 'Vị trí của tôi', lng: coords.lng, lat: coords.lat };
+      vehicleLayer.updatePose({ lng: coords.lng, lat: coords.lat });
+      updateGpsAccuracy(coords.lng, coords.lat, coords.accuracy);
+      map.flyTo({ center: [coords.lng, coords.lat], zoom: 17.5, pitch: state.is3D ? 58 : 0, duration: 900 });
+      const accText = Number.isFinite(coords.accuracy) ? ` (±${Math.round(coords.accuracy)} m)` : '';
+      showToast(`Đã định vị vị trí của bạn${accText}!`);
+      postToExpo({ type: 'HAPTIC', style: 'light' });
+    } else {
+      showToast('Hãy cấp quyền Vị trí cho Expo Go trong Cài đặt iPhone.', 3400);
+    }
+    return;
+  }
+
   if (!navigator.geolocation) {
     showToast('Thiết bị không hỗ trợ GPS.');
     return;

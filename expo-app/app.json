@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "Bản Đồ 3D",
+    "slug": "vietmap-3d",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.vietmap3d.app",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Bản Đồ 3D cần quyền vị trí GPS để định vị, vẽ vòng độ chính xác, tìm cây xăng/nhà hàng quanh bạn và dẫn đường.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Cho phép Bản Đồ 3D theo dõi vị trí GPS liên tục khi đang dẫn đường."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#0F766E",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Bản Đồ 3D cần vị trí GPS để dẫn đường và tìm tiện ích quanh bạn."
+        }
+      ]
+    ],
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}

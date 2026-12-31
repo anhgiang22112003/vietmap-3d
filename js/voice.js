@@ -68,6 +68,17 @@ class VoiceGuide {
 
     if (chime) this.playChime(chimeType);
 
+    if (typeof window !== 'undefined' && window.ReactNativeWebView) {
+      try {
+        window.ReactNativeWebView.postMessage(
+          JSON.stringify({ type: 'SPEAK', text, interrupt: Boolean(interrupt) })
+        );
+      } catch {
+        // Ignore bridge errors
+      }
+      return;
+    }
+
     if (!('speechSynthesis' in window)) return;
     try {
       if (interrupt) {
@@ -90,6 +101,13 @@ class VoiceGuide {
 
   reset() {
     this.lastSpokenKey = '';
+    if (typeof window !== 'undefined' && window.ReactNativeWebView) {
+      try {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'STOP_SPEAK' }));
+      } catch {
+        // Ignore
+      }
+    }
     try {
       if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     } catch {
