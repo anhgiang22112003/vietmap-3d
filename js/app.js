@@ -7,11 +7,12 @@ import {
   splitRouteAtDistance,
   projectPointOntoRoute,
   normalizeAngleDiff,
+  distanceMeters,
   formatDistance,
   formatDuration,
   formatArrivalClock
 } from './routing.js';
-import { searchPlaces, reverseGeocode, POI_CATEGORIES, searchNearbyPois } from './geocoding.js';
+import { searchPlaces, reverseGeocode, POI_CATEGORIES, searchNearbyPois, normalizeVnText } from './geocoding.js';
 import { voiceGuide } from './voice.js';
 
 // ---------- Crisp Directional Maneuver SVG Icons ----------
@@ -1332,6 +1333,50 @@ el.searchInput.addEventListener('focus', () => {
   }
 });
 
+function searchVisibleMapLabels(query, bias) {
+  if (!map || !map.getStyle()) return [];
+  const qNorm = normalizeVnText(query);
+  if (qNorm.length < 2) return [];
+
+  const candidateLayers = ['poi_r1', 'poi_r7', 'poi_transit', 'airport', 'label_city', 'label_town', 'label_village', 'label_other']
+    .filter((id) => Boolean(map.getLayer(id)));
+  if (!candidateLayers.length) return [];
+
+  let features = [];
+  try {
+    features = map.queryRenderedFeatures({ layers: candidateLayers }) || [];
+  } catch {
+    return [];
+  }
+
+  const seen = new Set();
+  const hits = [];
+  for (const f of features) {
+    const p = f.properties || {};
+    const name = p['name:vi'] || p.name || p['name:latin'] || '';
+    if (!name) continue;
+    const nNorm = normalizeVnText(name);
+    if (!nNorm.includes(qNorm)) continue;
+
+    const coords = f.geometry?.type === 'Point' ? f.geometry.coordinates : null;
+    if (!coords || coords.length < 2) continue;
+    const [lng, lat] = coords;
+    const key = `${nNorm}_${lng.toFixed(4)}_${lat.toFixed(4)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    hits.push({
+      name,
+      subtitle: 'Hiển thị trên bản đồ · Đang lấy địa chỉ...',
+      needsReverseAddr: true,
+      lng,
+      lat,
+      distanceMeters: distanceMeters([bias.lng, bias.lat], [lng, lat])
+    });
+  }
+  return hits.sort((a, b) => a.distanceMeters - b.distanceMeters).slice(0, 5);
+}
+
 let searchDebounce = null;
 el.searchInput.addEventListener('input', () => {
   clearActivePoiChip();
@@ -1353,8 +1398,20 @@ el.searchInput.addEventListener('input', () => {
 
   searchDebounce = setTimeout(async () => {
     const bias = state.gpsCoords ? { lng: state.gpsCoords.lng, lat: state.gpsCoords.lat } : map.getCenter();
-    const list = await searchPlaces(q, { lng: bias.lng, lat: bias.lat });
+    const mapHits = searchVisibleMapLabels(q, bias);
+    const apiList = await searchPlaces(q, { lng: bias.lng, lat: bias.lat });
     if (el.searchInput.value.trim() !== q.trim()) return;
+
+    // Merge visible map labels + API results without duplicates
+    const list = [...apiList];
+    for (const m of mapHits) {
+      const exists = list.some(
+        (x) =>
+          normalizeVnText(x.name) === normalizeVnText(m.name) &&
+          distanceMeters([x.lng, x.lat], [m.lng, m.lat]) < 150
+      );
+      if (!exists) list.unshift(m);
+    }
     el.searchResults.innerHTML = '';
     const savedNow = filterSavedPlaces(q);
     for (const s of savedNow) {

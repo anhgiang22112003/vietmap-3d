@@ -75,7 +75,7 @@ function escapeOverpassRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function normalizeVnText(str) {
+export function normalizeVnText(str) {
   return (str || '')
     .toLowerCase()
     .normalize('NFD')
@@ -91,6 +91,14 @@ function scorePlaceMatch(item, fullQueryNorm, streetQueryNorm, houseNum) {
   const hayAll = `${hayName} ${haySub}`;
 
   let score = 0;
+  if (hayName === fullQueryNorm) {
+    score += 110;
+  } else if (hayName.startsWith(fullQueryNorm)) {
+    score += 90;
+  } else if (hayName.includes(fullQueryNorm)) {
+    score += 75;
+  }
+
   const targetStreet = streetQueryNorm || fullQueryNorm;
   const tokens = targetStreet.split(' ').filter((t) => t.length >= 2);
   let tokenHits = 0;
@@ -194,11 +202,17 @@ export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.
   const settled = await Promise.allSettled(tasks);
   let combined = settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
 
-  // Fallback to Overpass name search within 25km for shop/restaurant names directly on the OSM map
-  if (combined.length === 0 && q.length >= 3) {
+  const fullNorm = normalizeVnText(q);
+  const hasStrongNameMatch = combined.some((item) => {
+    const n = normalizeVnText(item.name);
+    return n === fullNorm || n.includes(fullNorm);
+  });
+
+  // Always check Overpass directly on the OSM map within 35km if Photon/Nominatim missed the exact place name
+  if ((!hasStrongNameMatch || combined.length === 0) && !houseNum && q.length >= 3) {
     try {
       const safe = escapeOverpassRegex(q);
-      const ovQuery = `[out:json][timeout:6];(node["name"~"${safe}",i](around:25000,${biasCenter.lat},${biasCenter.lng});way["name"~"${safe}",i](around:25000,${biasCenter.lat},${biasCenter.lng}););out center 15;`;
+      const ovQuery = `[out:json][timeout:6];(node["name"~"${safe}",i](around:35000,${biasCenter.lat},${biasCenter.lng});way["name"~"${safe}",i](around:35000,${biasCenter.lat},${biasCenter.lng});node["name:vi"~"${safe}",i](around:35000,${biasCenter.lat},${biasCenter.lng}););out center 18;`;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 6500);
       const res = await fetch(OVERPASS_URL, {
@@ -210,7 +224,7 @@ export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.
       clearTimeout(timer);
       if (res.ok) {
         const data = await res.json();
-        combined = (data.elements || [])
+        const ovItems = (data.elements || [])
           .map((el) => {
             const lat = el.lat ?? el.center?.lat;
             const lng = el.lon ?? el.center?.lon;
@@ -220,7 +234,7 @@ export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.
             const addr = formatOsmTagsAddress(tags);
             return {
               name,
-              subtitle: addr || `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+              subtitle: addr || 'Đang lấy địa chỉ gần nhất...',
               needsReverseAddr: !addr,
               lng,
               lat,
@@ -228,6 +242,7 @@ export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.
             };
           })
           .filter(Boolean);
+        combined = combined.concat(ovItems);
       }
     } catch {
       // Ignore Overpass fallback errors
@@ -249,7 +264,6 @@ export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.
     }
   }
 
-  const fullNorm = normalizeVnText(q);
   const streetNorm = streetOnly ? normalizeVnText(streetOnly) : null;
 
   deduped.forEach((item) => {
