@@ -13,70 +13,200 @@ export const POI_CATEGORIES = {
 
 const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
 
-export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.7769 }, limit = 7) {
+function isInVietnam(lng, lat) {
+  return Number.isFinite(lng) && Number.isFinite(lat) && lng >= 102.0 && lng <= 109.7 && lat >= 8.1 && lat <= 23.6;
+}
+
+function formatPhotonAddress(p, name) {
+  const streetLine = p.housenumber && p.street ? `${p.housenumber} ${p.street}` : p.street;
+  const parts = [streetLine, p.locality, p.suburb, p.district, p.county, p.city, p.state]
+    .filter(Boolean)
+    .filter((v, i, arr) => v !== name && arr.indexOf(v) === i);
+  return parts.slice(0, 4).join(', ') || p.country || 'Việt Nam';
+}
+
+function formatNominatimResult(item) {
+  const addr = item.address || {};
+  const parts = (item.display_name || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const name =
+    item.namedetails?.['name:vi'] ||
+    item.namedetails?.name ||
+    item.name ||
+    parts[0] ||
+    'Địa điểm';
+
+  const streetLine = addr.house_number && addr.road ? `${addr.house_number} ${addr.road}` : addr.road;
+  const structured = [
+    streetLine,
+    addr.quarter || addr.suburb || addr.neighbourhood || addr.village || addr.hamlet,
+    addr.city_district || addr.district || addr.county || addr.town,
+    addr.city || addr.state || addr.province
+  ]
+    .filter(Boolean)
+    .filter((v, i, arr) => v !== name && arr.indexOf(v) === i);
+
+  const fallbackSub = parts.filter((v) => v !== name).slice(0, 4).join(', ');
+  return {
+    name,
+    subtitle: structured.length >= 2 ? structured.join(', ') : fallbackSub || 'Việt Nam',
+    lng: parseFloat(item.lon),
+    lat: parseFloat(item.lat)
+  };
+}
+
+function formatOsmTagsAddress(tags = {}) {
+  if (tags['addr:full']) return tags['addr:full'];
+  const streetLine =
+    tags['addr:housenumber'] && tags['addr:street']
+      ? `${tags['addr:housenumber']} ${tags['addr:street']}`
+      : tags['addr:street'];
+  const parts = [
+    streetLine,
+    tags['addr:subdistrict'] || tags['addr:ward'] || tags['addr:quarter'] || tags['addr:village'] || tags['addr:hamlet'],
+    tags['addr:district'] || tags['addr:county'],
+    tags['addr:city'] || tags['addr:province']
+  ]
+    .filter(Boolean)
+    .filter((v, i, arr) => arr.indexOf(v) === i);
+  return parts.join(', ');
+}
+
+function escapeOverpassRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export async function searchPlaces(query, biasCenter = { lng: 106.7009, lat: 10.7769 }, limit = 10) {
   const q = query.trim();
   if (!q) return [];
+  const originCoord = [biasCenter.lng, biasCenter.lat];
 
-  // Primary: Photon (fast, typo-tolerant OSM autocomplete)
-  try {
-    const url = `${PHOTON_URL}/api/?q=${encodeURIComponent(q)}&limit=${limit}&lat=${biasCenter.lat}&lon=${biasCenter.lng}&lang=default`;
-    const res = await fetch(url);
-    if (res.ok) {
+  const fetchPhoton = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const url = `${PHOTON_URL}/api/?q=${encodeURIComponent(q)}&limit=${limit}&lat=${biasCenter.lat}&lon=${biasCenter.lng}&lang=default`;
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) return [];
       const data = await res.json();
-      const features = data.features || [];
-      const parsed = features
+      return (data.features || [])
         .map((f) => {
           const p = f.properties || {};
           const [lng, lat] = f.geometry.coordinates;
+          if (!isInVietnam(lng, lat)) return null;
           const name = p.name || p.street || p.city || 'Địa điểm';
-          const parts = [p.housenumber && p.street ? `${p.housenumber} ${p.street}` : p.street, p.district, p.city, p.state]
-            .filter(Boolean)
-            .filter((v, i, arr) => v !== name && arr.indexOf(v) === i);
           return {
             name,
-            subtitle: parts.slice(0, 3).join(', ') || p.country || 'Việt Nam',
+            subtitle: formatPhotonAddress(p, name),
             lng,
-            lat
+            lat,
+            distanceMeters: distanceMeters(originCoord, [lng, lat])
           };
         })
-        .filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lng));
-      if (parsed.length > 0) return parsed;
+        .filter(Boolean);
+    } finally {
+      clearTimeout(timer);
     }
-  } catch {
-    // Fall through to Nominatim
+  };
+
+  const fetchNominatim = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const viewbox = `${(biasCenter.lng - 0.35).toFixed(4)},${(biasCenter.lat + 0.35).toFixed(4)},${(biasCenter.lng + 0.35).toFixed(4)},${(biasCenter.lat - 0.35).toFixed(4)}`;
+      const url = `${NOMINATIM_URL}/search?format=jsonv2&q=${encodeURIComponent(q)}&limit=${Math.min(limit, 8)}&accept-language=vi&countrycodes=vn&addressdetails=1&namedetails=1&viewbox=${viewbox}`;
+      const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
+      if (!res.ok) return [];
+      const list = await res.json();
+      return list
+        .map((item) => {
+          const parsed = formatNominatimResult(item);
+          if (!Number.isFinite(parsed.lat) || !Number.isFinite(parsed.lng)) return null;
+          return {
+            ...parsed,
+            distanceMeters: distanceMeters(originCoord, [parsed.lng, parsed.lat])
+          };
+        })
+        .filter(Boolean);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const [photonRes, nomRes] = await Promise.allSettled([fetchPhoton(), fetchNominatim()]);
+  let combined = [
+    ...(nomRes.status === 'fulfilled' ? nomRes.value : []),
+    ...(photonRes.status === 'fulfilled' ? photonRes.value : [])
+  ];
+
+  // Fallback to Overpass name search within 25km for shop/restaurant names directly on the OSM map
+  if (combined.length === 0 && q.length >= 3) {
+    try {
+      const safe = escapeOverpassRegex(q);
+      const ovQuery = `[out:json][timeout:6];(node["name"~"${safe}",i](around:25000,${biasCenter.lat},${biasCenter.lng});way["name"~"${safe}",i](around:25000,${biasCenter.lat},${biasCenter.lng}););out center 15;`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6500);
+      const res = await fetch(OVERPASS_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: `data=${encodeURIComponent(ovQuery)}`,
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json();
+        combined = (data.elements || [])
+          .map((el) => {
+            const lat = el.lat ?? el.center?.lat;
+            const lng = el.lon ?? el.center?.lon;
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+            const tags = el.tags || {};
+            const name = tags['name:vi'] || tags.name || 'Địa điểm';
+            const addr = formatOsmTagsAddress(tags);
+            return {
+              name,
+              subtitle: addr || `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+              needsReverseAddr: !addr,
+              lng,
+              lat,
+              distanceMeters: distanceMeters(originCoord, [lng, lat])
+            };
+          })
+          .filter(Boolean);
+      }
+    } catch {
+      // Ignore Overpass fallback errors
+    }
   }
 
-  // Fallback: Nominatim
-  try {
-    const url = `${NOMINATIM_URL}/search?format=json&q=${encodeURIComponent(q)}&limit=6&accept-language=vi&countrycodes=vn`;
-    const res = await fetch(url, { headers: { Accept: 'application/json' } });
-    if (!res.ok) return [];
-    const list = await res.json();
-    return list.map((item) => {
-      const parts = item.display_name.split(',').map((s) => s.trim());
-      return {
-        name: parts[0],
-        subtitle: parts.slice(1, 4).join(', '),
-        lng: parseFloat(item.lon),
-        lat: parseFloat(item.lat)
-      };
-    });
-  } catch {
-    return [];
+  // Deduplicate keeping entries with the clearest/longest street address
+  const deduped = [];
+  for (const item of combined) {
+    const existingIdx = deduped.findIndex(
+      (k) =>
+        k.name.toLowerCase() === item.name.toLowerCase() &&
+        distanceMeters([k.lng, k.lat], [item.lng, item.lat]) < 80
+    );
+    if (existingIdx === -1) {
+      deduped.push(item);
+    } else if ((item.subtitle || '').length > (deduped[existingIdx].subtitle || '').length) {
+      deduped[existingIdx] = item;
+    }
   }
+
+  return deduped.slice(0, limit);
 }
 
 export async function reverseGeocode(lng, lat) {
   try {
-    const url = `${NOMINATIM_URL}/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=vi&zoom=17`;
+    const url = `${NOMINATIM_URL}/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=vi&zoom=18&addressdetails=1&namedetails=1`;
     const res = await fetch(url);
     if (res.ok) {
       const data = await res.json();
       if (data && data.display_name) {
-        const parts = data.display_name.split(',').map((s) => s.trim());
+        const formatted = formatNominatimResult(data);
         return {
-          name: parts[0] || `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
-          subtitle: parts.slice(1, 3).join(', '),
+          name: formatted.name,
+          subtitle: formatted.subtitle,
           lng,
           lat
         };
@@ -127,17 +257,12 @@ export async function searchNearbyPois(categoryKey, center, radiusMeters = 5000)
           if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
           const tags = el.tags || {};
           const name = tags['name:vi'] || tags.name || tags.brand || tags.operator || cat.label;
-          const addrParts = [
-            tags['addr:housenumber'] && tags['addr:street']
-              ? `${tags['addr:housenumber']} ${tags['addr:street']}`
-              : tags['addr:street'],
-            tags['addr:subdistrict'] || tags['addr:quarter'],
-            tags['addr:district'] || tags['addr:city']
-          ].filter(Boolean);
-          const subtitle = addrParts.join(', ') || tags.brand || tags.operator || `${cat.label} gần bạn`;
+          const osmAddr = formatOsmTagsAddress(tags);
+          const subtitle = osmAddr || tags.brand || tags.operator || `${cat.label} gần bạn`;
           return {
             name,
             subtitle,
+            needsReverseAddr: !osmAddr,
             lng,
             lat,
             distanceMeters: distanceMeters(originCoord, [lng, lat])

@@ -601,6 +601,14 @@ body.theme-night .seg-btn.active {
   line-height: 1.25;
 }
 
+.route-dest-addr {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
 .route-origin-line {
   font-size: 12.5px;
   color: var(--text-subtle);

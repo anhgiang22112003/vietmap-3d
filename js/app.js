@@ -117,6 +117,7 @@ const el = {
   saveCurrentCenterBtn: document.getElementById('saveCurrentCenterBtn'),
   previewSheet: document.getElementById('previewSheet'),
   previewDestName: document.getElementById('previewDestName'),
+  previewDestAddr: document.getElementById('previewDestAddr'),
   previewOriginLine: document.getElementById('previewOriginLine'),
   routeAltsRow: document.getElementById('routeAltsRow'),
   closePreviewBtn: document.getElementById('closePreviewBtn'),
@@ -496,6 +497,16 @@ function openPoiPopup(place, metaText = '') {
     .setLngLat([place.lng, place.lat])
     .setDOMContent(wrap)
     .addTo(map);
+
+  if (place.needsReverseAddr || !place.subtitle) {
+    reverseGeocode(place.lng, place.lat).then((geo) => {
+      if (geo && geo.subtitle) {
+        place.subtitle = geo.subtitle;
+        place.needsReverseAddr = false;
+        subEl.textContent = [metaText, geo.subtitle].filter(Boolean).join(' · ');
+      }
+    });
+  }
 }
 
 function showNearbyPoisOnMap(list, center, radiusMeters, fitView = true) {
@@ -691,9 +702,22 @@ async function planRoute(origin, destination) {
 
   setUIMode('preview');
   el.previewDestName.textContent = destination.name || 'Điểm đến';
+  if (el.previewDestAddr) {
+    el.previewDestAddr.textContent = destination.subtitle || 'Đang xác định địa chỉ...';
+  }
   el.previewOriginLine.textContent = `Từ ${origin.name || 'điểm xuất phát'} · Đang tìm đường thật (${VEHICLES[state.vehicleId].label})...`;
   el.routeAltsRow.innerHTML = '';
   updateMarkers();
+
+  if (!destination.subtitle || destination.needsReverseAddr) {
+    reverseGeocode(destination.lng, destination.lat).then((geo) => {
+      if (state.destination === destination && geo && geo.subtitle) {
+        destination.subtitle = geo.subtitle;
+        destination.needsReverseAddr = false;
+        if (el.previewDestAddr) el.previewDestAddr.textContent = geo.subtitle;
+      }
+    });
+  }
 
   try {
     const routes = await fetchRoutes(origin, destination, state.vehicleId);
@@ -726,6 +750,9 @@ function renderPreviewSheet() {
   const veh = VEHICLES[state.vehicleId];
   const srcName = activeRoute()?.source || '';
   el.previewDestName.textContent = state.destination?.name || 'Điểm đến';
+  if (el.previewDestAddr) {
+    el.previewDestAddr.textContent = state.destination?.subtitle || '';
+  }
   el.previewOriginLine.textContent = `Từ ${state.origin?.name || 'vị trí hiện tại'} · ${veh.label}${srcName ? ` · Dữ liệu ${srcName}` : ''}`;
 
   el.routeAltsRow.innerHTML = '';
@@ -1103,17 +1130,29 @@ if (el.poiChipRow) {
     summaryBar.innerHTML = `<span>Đã ghim ${list.length} ${catLabel.toLowerCase()} trong ${radiusKm} km</span><span>Gần → xa</span>`;
     el.searchResults.appendChild(summaryBar);
 
+    const subNodes = [];
     for (const item of list) {
       const row = document.createElement('button');
       row.className = 'search-result-item';
-      row.innerHTML = `
-        <div class="pin-badge">${maneuverSvg('arrive', 16)}</div>
-        <div style="min-width:0; flex:1;">
-          <div class="search-result-title">${item.name}</div>
-          <div class="search-result-sub">${item.subtitle}</div>
-        </div>
-        <div class="search-result-dist">${formatDistance(item.distanceMeters)}</div>
-      `;
+      const badge = document.createElement('div');
+      badge.className = 'pin-badge';
+      badge.innerHTML = maneuverSvg('arrive', 16);
+
+      const textWrap = document.createElement('div');
+      textWrap.style.cssText = 'min-width:0; flex:1;';
+      const titleEl = document.createElement('div');
+      titleEl.className = 'search-result-title';
+      titleEl.textContent = item.name;
+      const subEl = document.createElement('div');
+      subEl.className = 'search-result-sub';
+      subEl.textContent = item.subtitle || `${item.lat.toFixed(4)}, ${item.lng.toFixed(4)}`;
+      textWrap.append(titleEl, subEl);
+
+      const distEl = document.createElement('div');
+      distEl.className = 'search-result-dist';
+      distEl.textContent = formatDistance(item.distanceMeters);
+
+      row.append(badge, textWrap, distEl);
       row.addEventListener('click', () => {
         voiceGuide.unlockAudio();
         clearActivePoiChip();
@@ -1124,7 +1163,25 @@ if (el.poiChipRow) {
         planRoute(origin, item);
       });
       el.searchResults.appendChild(row);
+      subNodes.push({ item, subEl });
     }
+
+    // Lazily enrich full street address for top 4 POIs that lack OSM addr tags
+    (async () => {
+      let enriched = 0;
+      for (const entry of subNodes) {
+        if (state.activePoiKey !== poiKey || enriched >= 4) break;
+        if (!entry.item.needsReverseAddr) continue;
+        enriched++;
+        const geo = await reverseGeocode(entry.item.lng, entry.item.lat);
+        if (state.activePoiKey !== poiKey) break;
+        if (geo && geo.subtitle) {
+          entry.item.subtitle = geo.subtitle;
+          entry.item.needsReverseAddr = false;
+          entry.subEl.textContent = geo.subtitle;
+        }
+      }
+    })();
   });
 }
 
@@ -1142,14 +1199,36 @@ function filterSavedPlaces(query) {
 function renderSearchResultRow(item, isSaved = false) {
   const btn = document.createElement('button');
   btn.className = 'search-result-item';
-  btn.innerHTML = `
-    <div class="pin-badge${isSaved ? ' saved-badge' : ''}">${isSaved ? '★' : maneuverSvg('arrive', 16)}</div>
-    <div style="min-width:0; flex:1;">
-      <div class="search-result-title">${item.name}</div>
-      <div class="search-result-sub">${item.subtitle || `${item.lat.toFixed(4)}, ${item.lng.toFixed(4)}`}</div>
-    </div>
-    ${isSaved ? '<div class="search-result-dist">Đã lưu</div>' : ''}
-  `;
+
+  const badge = document.createElement('div');
+  badge.className = `pin-badge${isSaved ? ' saved-badge' : ''}`;
+  if (isSaved) badge.textContent = '★';
+  else badge.innerHTML = maneuverSvg('arrive', 16);
+
+  const textWrap = document.createElement('div');
+  textWrap.style.cssText = 'min-width:0; flex:1;';
+  const titleEl = document.createElement('div');
+  titleEl.className = 'search-result-title';
+  titleEl.textContent = item.name;
+  const subEl = document.createElement('div');
+  subEl.className = 'search-result-sub';
+  subEl.textContent = item.subtitle || `${item.lat.toFixed(4)}, ${item.lng.toFixed(4)}`;
+  textWrap.append(titleEl, subEl);
+
+  btn.append(badge, textWrap);
+
+  if (isSaved) {
+    const tag = document.createElement('div');
+    tag.className = 'search-result-dist';
+    tag.textContent = 'Đã lưu';
+    btn.appendChild(tag);
+  } else if (Number.isFinite(item.distanceMeters)) {
+    const dist = document.createElement('div');
+    dist.className = 'search-result-dist';
+    dist.textContent = formatDistance(item.distanceMeters);
+    btn.appendChild(dist);
+  }
+
   btn.addEventListener('click', () => {
     voiceGuide.unlockAudio();
     el.searchResults.classList.add('hidden');
@@ -1196,8 +1275,9 @@ el.searchInput.addEventListener('input', () => {
   }
 
   searchDebounce = setTimeout(async () => {
-    const center = map.getCenter();
-    const list = await searchPlaces(q, { lng: center.lng, lat: center.lat });
+    const bias = state.gpsCoords ? { lng: state.gpsCoords.lng, lat: state.gpsCoords.lat } : map.getCenter();
+    const list = await searchPlaces(q, { lng: bias.lng, lat: bias.lat });
+    if (el.searchInput.value.trim() !== q.trim()) return;
     el.searchResults.innerHTML = '';
     const savedNow = filterSavedPlaces(q);
     for (const s of savedNow) {
@@ -1206,9 +1286,26 @@ el.searchInput.addEventListener('input', () => {
     if (!list.length && !savedNow.length) {
       el.searchResults.innerHTML = `<div style="padding:12px 14px; font-size:13.5px; color:var(--text-subtle);">Không tìm thấy địa điểm phù hợp.</div>`;
     } else {
+      const pendingNodes = [];
       for (const item of list) {
-        el.searchResults.appendChild(renderSearchResultRow(item, false));
+        const row = renderSearchResultRow(item, false);
+        el.searchResults.appendChild(row);
+        if (item.needsReverseAddr) {
+          pendingNodes.push({ item, subEl: row.querySelector('.search-result-sub') });
+        }
       }
+      (async () => {
+        for (const p of pendingNodes.slice(0, 3)) {
+          if (el.searchInput.value.trim() !== q.trim()) break;
+          const geo = await reverseGeocode(p.item.lng, p.item.lat);
+          if (el.searchInput.value.trim() !== q.trim()) break;
+          if (geo && geo.subtitle && p.subEl) {
+            p.item.subtitle = geo.subtitle;
+            p.item.needsReverseAddr = false;
+            p.subEl.textContent = geo.subtitle;
+          }
+        }
+      })();
     }
     el.searchResults.classList.remove('hidden');
   }, 320);
