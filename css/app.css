@@ -1368,3 +1368,46 @@ body.theme-night .alt-badge.badge-shortest {
   background: rgba(2, 132, 199, 0.92);
   border-color: transparent;
 }
+
+.sat-photos-wrap {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.sat-photos-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-subtle);
+  margin-bottom: 7px;
+}
+
+.sat-photos-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sat-photos-row::-webkit-scrollbar {
+  display: none;
+}
+
+.sat-photo-thumb {
+  position: relative;
+  width: 118px;
+  height: 78px;
+  border-radius: 11px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+  background: var(--bg-chip);
+  display: block;
+}
+
+.sat-photo-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}

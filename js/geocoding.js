@@ -392,3 +392,39 @@ export async function searchNearbyPois(categoryKey, center, radiusMeters = 5000)
   }
   return deduped;
 }
+
+/**
+ * Fetch real geotagged photos around a coordinate from Wikimedia Commons (free, CORS-friendly).
+ */
+export async function fetchNearbyAreaPhotos(lng, lat, radiusMeters = 450) {
+  if (!Number.isFinite(lng) || !Number.isFinite(lat)) return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5500);
+  try {
+    const url =
+      `https://commons.wikimedia.org/w/api.php?action=query&generator=geosearch` +
+      `&ggscoord=${lat}|${lng}&ggsradius=${radiusMeters}&ggslimit=6&ggsnamespace=6` +
+      `&prop=imageinfo&iiprop=url|mime&iiurlwidth=480&format=json&origin=*`;
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const pages = Object.values(data.query?.pages || {});
+    return pages
+      .map((p) => {
+        const info = p.imageinfo?.[0];
+        if (!info || !info.thumburl) return null;
+        if (info.mime && !info.mime.startsWith('image/')) return null;
+        const rawTitle = (p.title || '').replace(/^File:/i, '').replace(/\.[^.]+$/, '').replace(/_/g, ' ');
+        return {
+          title: rawTitle,
+          thumbUrl: info.thumburl,
+          fullUrl: info.url || info.thumburl
+        };
+      })
+      .filter(Boolean);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}

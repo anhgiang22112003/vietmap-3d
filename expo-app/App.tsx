@@ -30,7 +30,8 @@ type WebBridgeMessage =
   | { type: 'STOP_NAV' }
   | { type: 'SPEAK'; text: string; interrupt?: boolean }
   | { type: 'STOP_SPEAK' }
-  | { type: 'HAPTIC'; style?: 'light' | 'medium' | 'success' };
+  | { type: 'HAPTIC'; style?: 'light' | 'medium' | 'success' }
+  | { type: 'OPEN_URL'; url: string };
 
 type WebViewInstance = WebView<Record<string, unknown>>;
 
@@ -158,6 +159,11 @@ function MainScreen() {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
           } else {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          }
+          break;
+        case 'OPEN_URL':
+          if (msg.url && msg.url.startsWith('https://')) {
+            Linking.openURL(msg.url).catch(() => {});
           }
           break;
       }

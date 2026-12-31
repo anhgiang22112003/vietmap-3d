@@ -12,7 +12,7 @@ import {
   formatDuration,
   formatArrivalClock
 } from './routing.js';
-import { searchPlaces, reverseGeocode, POI_CATEGORIES, searchNearbyPois, normalizeVnText } from './geocoding.js';
+import { searchPlaces, reverseGeocode, POI_CATEGORIES, searchNearbyPois, normalizeVnText, fetchNearbyAreaPhotos } from './geocoding.js';
 import { voiceGuide } from './voice.js';
 
 // ---------- Crisp Directional Maneuver SVG Icons ----------
@@ -122,6 +122,7 @@ const el = {
   previewOriginLine: document.getElementById('previewOriginLine'),
   destSatCard: document.getElementById('destSatCard'),
   destSatStage: document.getElementById('destSatStage'),
+  satStreetViewBtn: document.getElementById('satStreetViewBtn'),
   satZoomToggleBtn: document.getElementById('satZoomToggleBtn'),
   satExpandBtn: document.getElementById('satExpandBtn'),
   satModal: document.getElementById('satModal'),
@@ -129,6 +130,9 @@ const el = {
   satModalSub: document.getElementById('satModalSub'),
   satModalStage: document.getElementById('satModalStage'),
   satModalZoomLabel: document.getElementById('satModalZoomLabel'),
+  satModalStreetViewBtn: document.getElementById('satModalStreetViewBtn'),
+  satNearbyPhotosWrap: document.getElementById('satNearbyPhotosWrap'),
+  satNearbyPhotosRow: document.getElementById('satNearbyPhotosRow'),
   closeSatModalBtn: document.getElementById('closeSatModalBtn'),
   satSwitchMapBtn: document.getElementById('satSwitchMapBtn'),
   routeAltsRow: document.getElementById('routeAltsRow'),
@@ -759,6 +763,16 @@ function updateDestSatellitePreview(dest) {
   }
 }
 
+function openStreetViewAt(dest) {
+  if (!dest || !Number.isFinite(dest.lat) || !Number.isFinite(dest.lng)) return;
+  const url = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${dest.lat},${dest.lng}`;
+  if (isExpoWebView()) {
+    postToExpo({ type: 'OPEN_URL', url });
+    return;
+  }
+  window.open(url, '_blank', 'noopener');
+}
+
 function openSatelliteModal(dest, zoom = 17) {
   if (!dest || !el.satModal || !el.satModalStage) return;
   satModalZoom = zoom;
@@ -772,6 +786,30 @@ function openSatelliteModal(dest, zoom = 17) {
   });
   renderSatelliteStage(el.satModalStage, dest.lng, dest.lat, satModalZoom);
   el.satModal.classList.remove('hidden');
+
+  if (el.satNearbyPhotosWrap && el.satNearbyPhotosRow) {
+    el.satNearbyPhotosWrap.classList.add('hidden');
+    el.satNearbyPhotosRow.innerHTML = '';
+    fetchNearbyAreaPhotos(dest.lng, dest.lat).then((photos) => {
+      if (state.destination !== dest || !photos.length) return;
+      el.satNearbyPhotosRow.innerHTML = '';
+      for (const ph of photos) {
+        const a = document.createElement('a');
+        a.className = 'sat-photo-thumb';
+        a.href = ph.fullUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.title = ph.title || 'Ảnh thực tế quanh khu vực';
+        const img = document.createElement('img');
+        img.src = ph.thumbUrl;
+        img.alt = ph.title || 'Ảnh khu vực';
+        img.loading = 'lazy';
+        a.appendChild(img);
+        el.satNearbyPhotosRow.appendChild(a);
+      }
+      el.satNearbyPhotosWrap.classList.remove('hidden');
+    });
+  }
 }
 
 // ---------- Routing & Preview ----------
@@ -1826,6 +1864,17 @@ el.testVoiceBtn.addEventListener('click', () => {
 });
 
 // ---------- Satellite Preview Events ----------
+if (el.satStreetViewBtn) {
+  el.satStreetViewBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openStreetViewAt(state.destination);
+  });
+}
+if (el.satModalStreetViewBtn) {
+  el.satModalStreetViewBtn.addEventListener('click', () => {
+    openStreetViewAt(state.destination);
+  });
+}
 if (el.satZoomToggleBtn) {
   el.satZoomToggleBtn.addEventListener('click', (e) => {
     e.stopPropagation();
