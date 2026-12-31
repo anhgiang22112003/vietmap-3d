@@ -1253,3 +1253,118 @@ body.theme-night .alt-badge.badge-shortest {
   padding: 7px 10px;
   cursor: pointer;
 }
+
+/* ---------- Destination Satellite Preview Card & Modal ---------- */
+.sat-preview-card {
+  position: relative;
+  width: 100%;
+  height: 104px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #0f172a;
+  margin-bottom: 10px;
+  cursor: pointer;
+}
+
+.sat-modal-viewport {
+  position: relative;
+  width: 100%;
+  height: 290px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #0f172a;
+}
+
+.sat-tile-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.sat-tile-grid {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 768px;
+  height: 768px;
+  display: grid;
+  grid-template-columns: repeat(3, 256px);
+  grid-template-rows: repeat(3, 256px);
+  pointer-events: none;
+}
+
+.sat-tile-grid img {
+  width: 256px;
+  height: 256px;
+  display: block;
+  object-fit: cover;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.sat-pin-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+}
+
+.sat-pin-ring {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  background: rgba(2, 132, 199, 0.22);
+}
+
+.sat-pin-dot {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ef4444;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.sat-top-label {
+  position: absolute;
+  top: 7px;
+  left: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.sat-actions-bar {
+  position: absolute;
+  right: 8px;
+  bottom: 7px;
+  display: flex;
+  gap: 5px;
+}
+
+.sat-mini-btn {
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(15, 23, 42, 0.76);
+  color: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.sat-mini-btn.primary {
+  background: rgba(2, 132, 199, 0.92);
+  border-color: transparent;
+}

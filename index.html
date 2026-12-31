@@ -239,6 +239,19 @@
         </button>
       </div>
 
+      <div id="destSatCard" class="sat-preview-card hidden">
+        <div id="destSatStage" class="sat-tile-stage" title="Chạm để phóng to ảnh vệ tinh khu vực"></div>
+        <div class="sat-pin-center" aria-hidden="true">
+          <div class="sat-pin-ring"></div>
+          <div class="sat-pin-dot"></div>
+        </div>
+        <div class="sat-top-label">Ảnh vệ tinh khu vực đến</div>
+        <div class="sat-actions-bar">
+          <button id="satZoomToggleBtn" class="sat-mini-btn" type="button">Gần hơn</button>
+          <button id="satExpandBtn" class="sat-mini-btn primary" type="button">Phóng to</button>
+        </div>
+      </div>
+
       <div id="routeAltsRow" class="route-alts-row"></div>
 
       <div class="action-row">
@@ -412,6 +425,37 @@
         <button id="confirmSavePlaceBtn" class="btn btn-primary" style="width:100%; margin-top:12px;" type="button">
           Lưu địa chỉ này
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Satellite Area Preview Modal -->
+  <div id="satModal" class="overlay-modal hidden" role="dialog" aria-modal="true" aria-label="Ảnh vệ tinh khu vực điểm đến">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div style="min-width:0; flex:1;">
+          <div id="satModalTitle" class="modal-title" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Ảnh vệ tinh khu vực</div>
+          <div id="satModalSub" style="font-size:12px; color:var(--text-subtle); margin-top:2px;"></div>
+        </div>
+        <button id="closeSatModalBtn" class="icon-btn" aria-label="Đóng">✕</button>
+      </div>
+      <div class="modal-body" style="padding-top:10px;">
+        <div class="sat-modal-viewport">
+          <div id="satModalStage" class="sat-tile-stage"></div>
+          <div class="sat-pin-center" aria-hidden="true">
+            <div class="sat-pin-ring"></div>
+            <div class="sat-pin-dot"></div>
+          </div>
+          <div class="sat-top-label" id="satModalZoomLabel">Vệ tinh · Mức 17x</div>
+        </div>
+        <div class="setting-pills" style="justify-content:space-between; margin-top:10px;">
+          <div style="display:flex; gap:6px;">
+            <button class="speed-pill" data-sat-zoom="16" type="button">Toàn khu (16x)</button>
+            <button class="speed-pill active" data-sat-zoom="17" type="button">Vừa (17x)</button>
+            <button class="speed-pill" data-sat-zoom="18" type="button">Cận mái (18x)</button>
+          </div>
+          <button id="satSwitchMapBtn" class="speed-pill active" type="button">Mở trên bản đồ 3D</button>
+        </div>
       </div>
     </div>
   </div>

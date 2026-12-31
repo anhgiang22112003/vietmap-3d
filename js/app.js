@@ -1,4 +1,4 @@
-import { CITIES, VEHICLES, MAP_MODES } from './config.js';
+import { CITIES, VEHICLES, MAP_MODES, ESRI_SATELLITE_TILES } from './config.js';
 import { buildMapStyle, addRouteLayers } from './mapStyles.js';
 import { Vehicle3DLayer } from './vehicles3d.js';
 import {
@@ -120,6 +120,17 @@ const el = {
   previewDestName: document.getElementById('previewDestName'),
   previewDestAddr: document.getElementById('previewDestAddr'),
   previewOriginLine: document.getElementById('previewOriginLine'),
+  destSatCard: document.getElementById('destSatCard'),
+  destSatStage: document.getElementById('destSatStage'),
+  satZoomToggleBtn: document.getElementById('satZoomToggleBtn'),
+  satExpandBtn: document.getElementById('satExpandBtn'),
+  satModal: document.getElementById('satModal'),
+  satModalTitle: document.getElementById('satModalTitle'),
+  satModalSub: document.getElementById('satModalSub'),
+  satModalStage: document.getElementById('satModalStage'),
+  satModalZoomLabel: document.getElementById('satModalZoomLabel'),
+  closeSatModalBtn: document.getElementById('closeSatModalBtn'),
+  satSwitchMapBtn: document.getElementById('satSwitchMapBtn'),
   routeAltsRow: document.getElementById('routeAltsRow'),
   closePreviewBtn: document.getElementById('closePreviewBtn'),
   startGpsBtn: document.getElementById('startGpsBtn'),
@@ -693,6 +704,76 @@ function switchCity(cityId) {
   });
 }
 
+// ---------- Satellite Area Preview (Esri World Imagery) ----------
+let satCardZoom = 17;
+let satModalZoom = 17;
+
+function renderSatelliteStage(stageEl, lng, lat, zoom = 17) {
+  if (!stageEl || !Number.isFinite(lng) || !Number.isFinite(lat)) return;
+  const n = Math.pow(2, zoom);
+  const clampedLat = Math.max(-85, Math.min(85, lat));
+  const latRad = (clampedLat * Math.PI) / 180;
+  const xFloat = ((lng + 180) / 360) * n;
+  const yFloat = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+
+  const tileX = Math.floor(xFloat);
+  const tileY = Math.floor(yFloat);
+  const px = (xFloat - tileX) * 256;
+  const py = (yFloat - tileY) * 256;
+  const targetX = 256 + px;
+  const targetY = 256 + py;
+
+  const grid = document.createElement('div');
+  grid.className = 'sat-tile-grid';
+  grid.style.transform = `translate(${-targetX.toFixed(1)}px, ${-targetY.toFixed(1)}px)`;
+
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const tx = ((tileX + dx) % n + n) % n;
+      const ty = Math.max(0, Math.min(n - 1, tileY + dy));
+      const img = document.createElement('img');
+      img.alt = '';
+      img.loading = 'eager';
+      img.decoding = 'async';
+      img.src = ESRI_SATELLITE_TILES.replace('{z}', String(zoom))
+        .replace('{y}', String(ty))
+        .replace('{x}', String(tx));
+      grid.appendChild(img);
+    }
+  }
+
+  stageEl.innerHTML = '';
+  stageEl.appendChild(grid);
+}
+
+function updateDestSatellitePreview(dest) {
+  if (!el.destSatCard || !el.destSatStage) return;
+  if (!dest || !Number.isFinite(dest.lng) || !Number.isFinite(dest.lat)) {
+    el.destSatCard.classList.add('hidden');
+    return;
+  }
+  el.destSatCard.classList.remove('hidden');
+  renderSatelliteStage(el.destSatStage, dest.lng, dest.lat, satCardZoom);
+  if (el.satZoomToggleBtn) {
+    el.satZoomToggleBtn.textContent = satCardZoom >= 18 ? 'Rộng hơn' : 'Gần hơn';
+  }
+}
+
+function openSatelliteModal(dest, zoom = 17) {
+  if (!dest || !el.satModal || !el.satModalStage) return;
+  satModalZoom = zoom;
+  if (el.satModalTitle) el.satModalTitle.textContent = dest.name || 'Ảnh vệ tinh khu vực';
+  if (el.satModalSub) {
+    el.satModalSub.textContent = dest.subtitle || `${dest.lat.toFixed(5)}, ${dest.lng.toFixed(5)}`;
+  }
+  if (el.satModalZoomLabel) el.satModalZoomLabel.textContent = `Vệ tinh · Mức ${satModalZoom}x`;
+  document.querySelectorAll('[data-sat-zoom]').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.satZoom) === satModalZoom);
+  });
+  renderSatelliteStage(el.satModalStage, dest.lng, dest.lat, satModalZoom);
+  el.satModal.classList.remove('hidden');
+}
+
 // ---------- Routing & Preview ----------
 async function planRoute(origin, destination) {
   stopNavigation(false);
@@ -702,6 +783,7 @@ async function planRoute(origin, destination) {
   state.selectedRouteIdx = 0;
 
   setUIMode('preview');
+  satCardZoom = 17;
   el.previewDestName.textContent = destination.name || 'Điểm đến';
   if (el.previewDestAddr) {
     el.previewDestAddr.textContent = destination.subtitle || 'Đang xác định địa chỉ...';
@@ -709,6 +791,7 @@ async function planRoute(origin, destination) {
   el.previewOriginLine.textContent = `Từ ${origin.name || 'điểm xuất phát'} · Đang tìm đường thật (${VEHICLES[state.vehicleId].label})...`;
   el.routeAltsRow.innerHTML = '';
   updateMarkers();
+  updateDestSatellitePreview(destination);
 
   if (!destination.subtitle || destination.needsReverseAddr) {
     reverseGeocode(destination.lng, destination.lat).then((geo) => {
@@ -716,6 +799,9 @@ async function planRoute(origin, destination) {
         destination.subtitle = geo.subtitle;
         destination.needsReverseAddr = false;
         if (el.previewDestAddr) el.previewDestAddr.textContent = geo.subtitle;
+        if (el.satModalSub && !el.satModal?.classList.contains('hidden')) {
+          el.satModalSub.textContent = geo.subtitle;
+        }
       }
     });
   }
@@ -1738,6 +1824,57 @@ el.testVoiceBtn.addEventListener('click', () => {
   voiceGuide.unlockAudio();
   voiceGuide.speak('Trong 200 mét, rẽ phải vào đường Lê Lợi. Chúc bạn lái xe an toàn!', { chime: true, interrupt: true });
 });
+
+// ---------- Satellite Preview Events ----------
+if (el.satZoomToggleBtn) {
+  el.satZoomToggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    satCardZoom = satCardZoom >= 18 ? 16 : 18;
+    updateDestSatellitePreview(state.destination);
+  });
+}
+if (el.satExpandBtn) {
+  el.satExpandBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openSatelliteModal(state.destination, satCardZoom);
+  });
+}
+if (el.destSatCard) {
+  el.destSatCard.addEventListener('click', () => {
+    openSatelliteModal(state.destination, satCardZoom);
+  });
+}
+if (el.closeSatModalBtn) {
+  el.closeSatModalBtn.addEventListener('click', () => el.satModal.classList.add('hidden'));
+}
+if (el.satModal) {
+  el.satModal.addEventListener('click', (e) => {
+    if (e.target === el.satModal) el.satModal.classList.add('hidden');
+  });
+}
+document.querySelectorAll('[data-sat-zoom]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (!state.destination) return;
+    openSatelliteModal(state.destination, Number(btn.dataset.satZoom) || 17);
+  });
+});
+if (el.satSwitchMapBtn) {
+  el.satSwitchMapBtn.addEventListener('click', async () => {
+    if (!state.destination) return;
+    el.satModal.classList.add('hidden');
+    const satIdx = MAP_MODES.findIndex((m) => m.id === 'satellite3d');
+    if (satIdx !== -1 && state.mapModeIdx !== satIdx) {
+      await applyMapMode(satIdx);
+    }
+    map.flyTo({
+      center: [state.destination.lng, state.destination.lat],
+      zoom: Math.max(17.5, satModalZoom),
+      pitch: state.is3D ? 50 : 0,
+      duration: 900
+    });
+    showToast('Đã chuyển sang bản đồ vệ tinh tại điểm đến!');
+  });
+}
 
 // Register Service Worker for iPhone PWA installability
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
